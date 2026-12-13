@@ -612,3 +612,65 @@ export function suggestCutPoints(
   const max = opts.max ?? 120;
   return { suggestions: dedup.slice(0, max), engines };
 }
+
+export interface VideoProbe {
+  /** Display size in square pixels: sample aspect and rotation applied. */
+  width: number;
+  height: number;
+  /** Stored size and sample (pixel) aspect, as ffmpeg reports them. */
+  codedWidth: number;
+  codedHeight: number;
+  pixelAspect: number;
+  rotation: number;
+}
+
+/** Parse the first video stream of `ffmpeg -i` output. Exported for tests. */
+export function parseVideoProbe(stderr: string): VideoProbe | null {
+  const line = stderr.split(/\r?\n/).find((l) => /Stream #\d+:\d+.*: Video:/.test(l));
+  if (!line) return null;
+  const size = /,\s*(\d{2,5})x(\d{2,5})[\s,[]/.exec(`${line} `);
+  if (!size) return null;
+  const w = Number(size[1]);
+  const h = Number(size[2]);
+  const sar = /\[SAR (\d+):(\d+)/.exec(line);
+  const par = sar && Number(sar[2]) > 0 && Number(sar[1]) > 0 ? Number(sar[1]) / Number(sar[2]) : 1;
+  const rot = /rotation of (-?\d+(?:\.\d+)?) degrees/.exec(stderr) ?? /\brotate\s*:\s*(-?\d+)/.exec(stderr);
+  const rotation = rot ? Number(rot[1]) : 0;
+  const quarter = Math.abs(Math.round(rotation / 90)) % 2 === 1;
+  const dw = Math.round(w * par);
+  return { width: quarter ? h : dw, height: quarter ? dw : h, codedWidth: w, codedHeight: h, pixelAspect: par, rotation };
+}
+
+/** Picture size of a media file (ffmpeg, fixed args; the path must be an existing file). */
+export function probeVideoSize(mediaPath: string): VideoProbe | null {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) return null;
+  const r = runFfmpeg(["-hide_banner", "-i", mediaPath], 30000);
+  return parseVideoProbe(r.stderr);
+}
+
+/**
+ * One frame of a media file as PNG at `atSeconds` (display aspect, at most
+ * maxWidth wide), optionally with a rectangle drawn on it (normalized 0-1
+ * coordinates). Fixed ffmpeg args; numbers are formatted here, never passed
+ * through. The caller deletes the file.
+ */
+export function extractVideoFrame(
+  mediaPath: string,
+  atSeconds: number,
+  outPng: string,
+  opts: { maxWidth?: number; box?: { x0: number; y0: number; x1: number; y1: number } } = {},
+): boolean {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) return false;
+  const n = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0).toFixed(4);
+  const maxW = Math.max(64, Math.min(4096, Math.round(opts.maxWidth ?? 960)));
+  const filters = ["scale=trunc(iw*sar/2)*2:ih", "setsar=1", `scale='min(${maxW},iw)':-2`];
+  if (opts.box) {
+    const b = opts.box;
+    const w = Math.max(0, b.x1 - b.x0);
+    const h = Math.max(0, b.y1 - b.y0);
+    filters.push(`drawbox=x=iw*${n(b.x0)}:y=ih*${n(b.y0)}:w=iw*${n(w)}:h=ih*${n(h)}:color=yellow@0.9:t=4`);
+  }
+  const t = Math.max(0, Number.isFinite(atSeconds) ? atSeconds : 0).toFixed(3);
+  runFfmpeg(["-hide_banner", "-loglevel", "error", "-y", "-ss", t, "-i", mediaPath, "-frames:v", "1", "-vf", filters.join(","), outPng], 60000);
+  return fs.existsSync(outPng) && fs.statSync(outPng).size > 100;
+}

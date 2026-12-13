@@ -213,6 +213,99 @@ module.exports = {
     );
   },
 
+  // Reframe (#16): clone a sequence and give the clone a new frame size.
+  // Official UXP API (25.6+): Sequence.createCloneAction(),
+  // SequenceSettings.getVideoFrameRect()/setVideoFrameRect(RectF) and
+  // Sequence.createSetSettingsAction(settings). The source is only read.
+  // A clone whose resize didn't take is returned with resized: false (not
+  // thrown) so the caller can name it; nothing is deleted.
+  "sequence.cloneReframe": async ({ sequenceId, width, height, name, suffix }) => {
+    const project = await getActiveProject();
+    const source = await getSequence(project, sequenceId);
+    const w = Number(width);
+    const h = Number(height);
+    if (!(w >= 16 && h >= 16 && w <= 16384 && h <= 16384)) {
+      const e = new Error(`Frame size ${width}x${height} is out of range.`);
+      e.code = "INVALID_PARAMS";
+      throw e;
+    }
+    if (typeof source.createCloneAction !== "function") {
+      const e = new Error("Sequence.createCloneAction is not available in this Premiere build (needs 25.6+).");
+      e.code = "UNSUPPORTED_SEQUENCE_CREATE";
+      throw e;
+    }
+    const sourceId = sequenceIdOf(source);
+    const before = new Set((await project.getSequences()).map(sequenceIdOf));
+    try {
+      await runTransaction(project, "PPMCP reframe clone", (c) => {
+        const action = source.createCloneAction();
+        if (!action) throw new Error("createCloneAction returned null");
+        c.addAction(action);
+      });
+    } catch (err) {
+      const e = apiError("sequence.cloneReframe clone", err);
+      e.code = "UNSUPPORTED_SEQUENCE_CREATE";
+      throw e;
+    }
+    const fresh = (await project.getSequences()).filter((s) => !before.has(sequenceIdOf(s)));
+    const clone = fresh.find((s) => s.name && source.name && String(s.name).startsWith(String(source.name))) || fresh[0];
+    if (!clone || sequenceIdOf(clone) === sourceId) {
+      const e = new Error("The clone action ran but no new sequence appeared in the project.");
+      e.code = "UNSUPPORTED_SEQUENCE_CREATE";
+      throw e;
+    }
+    const out = { sequenceId: sequenceIdOf(clone), name: clone.name, sourceSequenceId: sourceId, resized: false };
+    if (!name && suffix && source.name) name = `${String(source.name)}${String(suffix)}`.slice(0, 200);
+    if (name) {
+      try {
+        const pi = await clone.getProjectItem();
+        if (pi && typeof pi.createSetNameAction === "function") {
+          await runTransaction(project, "PPMCP reframe rename", (c) => {
+            const action = pi.createSetNameAction(String(name));
+            if (action) c.addAction(action);
+          });
+          out.name = String(name);
+        }
+      } catch (err) {
+        out.renameError = err && err.message ? err.message : String(err);
+      }
+    }
+    try {
+      const settings = await clone.getSettings();
+      let rect = await settings.getVideoFrameRect();
+      if (!rect && ppro.RectF) rect = new ppro.RectF();
+      rect.width = w;
+      rect.height = h;
+      await settings.setVideoFrameRect(rect);
+      // Keep preview files the same shape as the frame (best effort).
+      try {
+        const prev = await settings.getPreviewFrameRect();
+        if (prev) {
+          prev.width = w;
+          prev.height = h;
+          await settings.setPreviewFrameRect(prev);
+        }
+      } catch {
+        /* optional */
+      }
+      await runTransaction(project, "PPMCP reframe frame size", (c) => {
+        const action = clone.createSetSettingsAction(settings);
+        if (!action) throw new Error("createSetSettingsAction returned null");
+        c.addAction(action);
+      });
+    } catch (err) {
+      out.resizeError = err && err.message ? err.message : String(err);
+    }
+    try {
+      const fs = await clone.getFrameSize();
+      out.frameSize = fs ? { width: Number(fs.width), height: Number(fs.height) } : undefined;
+      out.resized = !!fs && Math.round(Number(fs.width)) === Math.round(w) && Math.round(Number(fs.height)) === Math.round(h);
+    } catch (err) {
+      out.resizeError = out.resizeError || (err && err.message ? err.message : String(err));
+    }
+    return out;
+  },
+
   "sequence.delete": async ({ sequenceId }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);

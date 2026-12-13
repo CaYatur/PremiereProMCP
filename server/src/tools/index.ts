@@ -24,6 +24,7 @@ import { transcriptTools } from "./transcript.js";
 import { transcriptEditTools } from "./transcriptEdit.js";
 import { speechDuckTools } from "./speechDuck.js";
 import { beatTools } from "./beats.js";
+import { reframeTools } from "./reframe.js";
 
 // Tool surface:
 // 1) agentOrchestration FIRST in catalog intent (models should prefer these)
@@ -53,6 +54,7 @@ export const allTools = [
   ...transcriptEditTools,
   ...speechDuckTools,
   ...beatTools,
+  ...reframeTools,
   ...batchTools,
   ...visionTools,
   ...convenienceTools,

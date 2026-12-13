@@ -73,6 +73,11 @@ jobs:
       - name: Beat grid, snap and montage tests
         run: node scripts/test-beat-grid.mjs
 
+      # Reframe to 9:16 / 1:1 / 4:5: framing math, ffmpeg probe parsing, and
+      # clone + resize + Motion against a mocked Premiere (needs ffmpeg).
+      - name: Reframe tests
+        run: node scripts/test-reframe.mjs
+
       - name: Tool profile check
         run: node scripts/check-profiles.mjs
 
