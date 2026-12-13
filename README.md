@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/CaYatur/PremiereProMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/CaYatur/PremiereProMCP/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/CaYatur/PremiereProMCP)](https://github.com/CaYatur/PremiereProMCP/releases)
+[![Downloads](https://img.shields.io/github/downloads/CaYatur/PremiereProMCP/total?label=downloads)](https://github.com/CaYatur/PremiereProMCP/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-blue)
 ![Tools: 291, 112 registered by default](https://img.shields.io/badge/MCP%20tools-291%20(112%20default)-orange)

@@ -68,6 +68,7 @@ All notable changes to PPMCP are documented here. Format loosely follows
 - `analyze_detect_onsets` and the `edit_run` silence and onset detection
   steps add up to 500 markers by default (`maxMarkers`, up to 2000) instead
   of stopping at 40.
+- README shows the total release download count (badge next to the version).
 - Docs: tool counts are 291 (full) / 112 (standard). The eight new tools are
   in the `full` profile and reachable from any profile through
   `tool_search` / `tool_invoke`; they move to `standard` once live-verified.
