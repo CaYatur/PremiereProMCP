@@ -6,7 +6,8 @@ import { placeText } from "../textEngine.js";
 import type { RelayClient } from "../relayClient.js";
 import { mapSourceRegionsToSequence, type MappedRegion, type PlacedClip } from "../silenceMapping.js";
 import { planSilenceCuts } from "../silenceCut.js";
-import { applyCutPlan } from "../cutApply.js";
+import { applyCutPlan, editPacer } from "../cutApply.js";
+import { duckPoints } from "../ducking.js";
 
 const TICKS_PER_SECOND_N = 254016000000;
 const ticksToSeconds = (t: bigint) => Number(t) / TICKS_PER_SECOND_N;
@@ -508,7 +509,7 @@ export const workflowTools = [
     name: "workflow_duck_audio_under_markers",
     title: "Duck music under markers",
     description:
-      "Simple music ducking: at each sequence marker, set volume keyframes on an audio track (down then up). Not true sidechain — uses marker times as dialogue beats. 254016000000 ticks ≈ 1 second.",
+      "Simple music ducking: at each sequence marker, set volume keyframes on an audio track (down then up). Uses marker times as dialogue beats, not the dialogue itself. To duck under the actual speech (transcript or silence detection, with ramps and merged regions), use workflow_duck_music_under_speech. 254016000000 ticks ≈ 1 second.",
     inputSchema: {
       sequenceId: z.string().optional(),
       musicTrackIndex: z.number().int().describe("Audio track index of the music bed."),
@@ -530,17 +531,20 @@ export const workflowTools = [
         return { text: "No markers — add markers at dialogue/beat points first.", data: { ducked: 0 } };
       }
       const radius = BigInt(p.duckRadiusTicks);
+      const pace = editPacer();
       let count = 0;
       for (const m of markers) {
         const t = BigInt(m.startTicks);
-        const t0 = t > radius ? t - radius : 0n;
-        const t1 = t;
-        const t2 = t + radius;
-        for (const [at, db] of [
-          [String(t0), p.normalDb],
-          [String(t1), p.duckDb],
-          [String(t2), p.normalDb],
-        ] as const) {
+        // Same ramp shape as the speech mode (ducking.ts): a zero-length
+        // region at the marker, ramps of duckRadius on both sides.
+        const pts = duckPoints([{ start: t, end: t }], {
+          baseDb: p.normalDb,
+          reductionDb: p.normalDb - p.duckDb,
+          attackTicks: radius,
+          releaseTicks: radius,
+        });
+        for (const [at, db] of pts.map((k) => [String(k.ticks < 0n ? 0n : k.ticks), k.db] as const)) {
+          await pace();
           try {
             await ctx.relay.call("audio.addVolumeKeyframe", {
               sequenceId: p.sequenceId,
