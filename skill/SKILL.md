@@ -103,7 +103,7 @@ Phases: **structure → premium polish → verify** (see PROMPTS.md §B).
 
 ## Transcript, beat and reframe workflows (1.3.2)
 
-These tools are in the `full` profile; from `standard` reach them with `tool_search` → `tool_invoke`. Always dry-run first and show the plan; the cutting tools need the dry run's `planToken`.
+`transcript_edit`, `workflow_duck_music_under_speech`, `analyze_beat_grid`, `workflow_snap_cuts_to_beats`, `workflow_beat_montage` and `workflow_reframe_sequence` are in `standard` (verified live on Premiere Pro 27.0). `workflow_cut_fillers` and `workflow_reframe_preview` are in `full`: from `standard` reach them with `tool_search` → `tool_invoke`. Filler, stutter and retake detection has not been tested on real speech, so review its dry run. Always dry-run first and show the plan; the cutting tools need the dry run's `planToken`.
 
 | Goal | Calls, in order |
 |------|-----------------|
@@ -233,7 +233,7 @@ Stored under `~/.ppmcp/checkpoints/`. Call **before** mass edits.
 ## Your tool list is a starting point — you can extend it yourself
 
 All 291 tools are loaded. The session *registers* a profile (default
-`standard` = 112) only to keep your tool list small. **A tool you cannot see
+`standard` = 118) only to keep your tool list small. **A tool you cannot see
 is not missing, and you do not need the user's permission to get it.**
 
 **One-off call** — cheapest, works regardless of client:
@@ -269,7 +269,7 @@ pinned earlier).
 `tool_search`.** `tool_search`, `tool_schema` and `tool_profile` are exempt
 from the rate limiter, so orienting yourself costs no waiting.
 
-Operator-side: `PPMCP_PROFILE=core` (19) / `standard` (112, default) /
+Operator-side: `PPMCP_PROFILE=core` (19) / `standard` (118, default) /
 `full` (291) sets only where the session *starts*.
 
 ## Token hygiene

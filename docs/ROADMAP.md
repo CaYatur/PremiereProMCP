@@ -120,8 +120,11 @@ that is currently impossible — not raise the count.
   ducking, beat grid + snap-to-beat + beat montage, and vertical/square
   reframing of a cloned sequence. Each unlocks a workflow that wasn't
   possible before; each has a dry run, and the cutting tools a `planToken`.
-  Covered by mocked-timeline tests in CI; they join the `standard` profile
-  once live-verified (see P0-3).
+  Covered by mocked-timeline tests in CI. Text-based editing, ducking, beat
+  sync and sequence reframing were verified live on Premiere Pro 27.0 and are
+  in the `standard` profile. Still open: filler/stutter/retake detection on
+  real speech, and recovery from a real "script object is no longer valid"
+  rejection.
 
 ### P0 — next
 

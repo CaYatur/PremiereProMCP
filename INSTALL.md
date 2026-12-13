@@ -237,7 +237,7 @@ registered up front.
 | `PPMCP_PROFILE` | Registered at start | Use when |
 |-----------------|--------------------|----------|
 | `core` | 19 | Small/cheap models. `edit_bootstrap` → `edit_auto` → `edit_verify` only. |
-| `standard` *(default)* | 112 | Everything with a recorded live pass, plus the atomics a real cut uses. |
+| `standard` *(default)* | 118 | Everything with a recorded live pass, plus the atomics a real cut uses. |
 | `full` | 291 | You want the entire catalog resident from the first turn, as in 1.0.x. |
 
 **You do not have to get this right.** The model can raise its own surface

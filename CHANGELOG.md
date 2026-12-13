@@ -82,9 +82,15 @@ All notable changes to PPMCP are documented here. Format loosely follows
   steps add up to 500 markers by default (`maxMarkers`, up to 2000) instead
   of stopping at 40.
 - README shows the total release download count (badge next to the version).
-- Docs: tool counts are 291 (full) / 112 (standard). The eight new tools are
-  in the `full` profile and reachable from any profile through
-  `tool_search` / `tool_invoke`; they move to `standard` once live-verified.
+- Docs: tool counts are 291 (full) / 118 (standard).
+- `transcript_edit`, `workflow_duck_music_under_speech`, `analyze_beat_grid`,
+  `workflow_snap_cuts_to_beats`, `workflow_beat_montage` and
+  `workflow_reframe_sequence` were verified live on Premiere Pro 27.0 and are
+  in the `standard` profile. `workflow_cut_fillers` and
+  `workflow_reframe_preview` are in `full`, reachable through `tool_search` /
+  `tool_invoke`. Still not tested live: filler, stutter and retake detection
+  on real speech, and recovery from a real "The script object is no longer
+  valid" rejection (only injected faults were run).
 
 ## [1.3.1] — 2026-10-15
 
