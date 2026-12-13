@@ -144,29 +144,8 @@ export function detectOnsetsInFile(
   const sensitivity = Math.min(1, Math.max(0.05, opts.sensitivity ?? 0.35));
   const maxEvents = opts.maxEvents ?? 80;
 
-  const tmp = path.join(os.tmpdir(), `ppmcp-pcm-${Date.now()}.f32`);
-  try {
-    const r = runFfmpeg(
-      [
-        "-hide_banner",
-        "-y",
-        "-i",
-        mediaPath,
-        "-ac",
-        "1",
-        "-ar",
-        String(sampleRate),
-        "-f",
-        "f32le",
-        tmp,
-      ],
-      180000,
-    );
-    if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 4) {
-      throw new Error(`PCM extract failed: ${r.stderr.slice(-400)}`);
-    }
-    const buf = fs.readFileSync(tmp);
-    const samples = new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.byteLength / 4));
+  const samples = extractMonoPcm(mediaPath, sampleRate);
+  {
     const energies: number[] = [];
     for (let i = 0; i + hop <= samples.length; i += hop) {
       let sum = 0;
@@ -212,6 +191,22 @@ export function detectOnsetsInFile(
       };
     });
     return { events, sampleRate, engine: "ffmpeg-pcm-energy-peaks" };
+  }
+}
+
+/** Decode a media file's audio to mono float PCM with ffmpeg (fixed args;
+ * the path must be an existing file). */
+export function extractMonoPcm(mediaPath: string, sampleRate: number): Float32Array {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) throw new Error(`File not found: ${mediaPath}`);
+  const tmp = path.join(os.tmpdir(), `ppmcp-pcm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.f32`);
+  try {
+    const r = runFfmpeg(["-hide_banner", "-y", "-i", mediaPath, "-vn", "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", tmp], 180000);
+    if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 4) {
+      throw new Error(`PCM extract failed: ${r.stderr.slice(-400)}`);
+    }
+    const buf = fs.readFileSync(tmp);
+    // Copy out of the Buffer pool so the samples are aligned and owned.
+    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + Math.floor(buf.byteLength / 4) * 4));
   } finally {
     try {
       fs.unlinkSync(tmp);
@@ -219,6 +214,53 @@ export function detectOnsetsInFile(
       /* ignore */
     }
   }
+}
+
+/**
+ * Onset strength envelope for beat tracking: per hop (default 10 ms), the
+ * rise in log energy (half-wave rectified) summed over three bands (low
+ * < 150 Hz for kicks, full band, high > 2 kHz for hats/snares). Frame k
+ * covers [k*hop, (k+1)*hop); its rise is reported at the frame centre.
+ */
+export function onsetEnvelope(samples: Float32Array, sampleRate: number, hopSeconds = 0.01): { envelope: Float64Array; hopSeconds: number } {
+  const hop = Math.max(1, Math.round(sampleRate * hopSeconds));
+  const frames = Math.floor(samples.length / hop);
+  const env = new Float64Array(frames);
+  const aLow = 1 - Math.exp((-2 * Math.PI * 150) / sampleRate);
+  const aHigh = 1 - Math.exp((-2 * Math.PI * 2000) / sampleRate);
+  let lp = 0;
+  let lp2 = 0;
+  const prev = [0, 0, 0];
+  const C = 1000;
+  for (let f = 0; f < frames; f++) {
+    let eLow = 0;
+    let eFull = 0;
+    let eHigh = 0;
+    for (let j = 0; j < hop; j++) {
+      const x = samples[f * hop + j]!;
+      lp += aLow * (x - lp);
+      lp2 += aHigh * (x - lp2);
+      const hi = x - lp2;
+      eLow += lp * lp;
+      eFull += x * x;
+      eHigh += hi * hi;
+    }
+    const cur = [Math.log1p(C * Math.sqrt(eLow / hop)), Math.log1p(C * Math.sqrt(eFull / hop)), Math.log1p(C * Math.sqrt(eHigh / hop))];
+    let flux = 0;
+    for (let b = 0; b < 3; b++) {
+      if (f > 0 && cur[b]! > prev[b]!) flux += cur[b]! - prev[b]!;
+      prev[b] = cur[b]!;
+    }
+    env[f] = flux;
+  }
+  return { envelope: env, hopSeconds: hop / sampleRate };
+}
+
+/** Onset envelope of a media file (ffmpeg decode at 11025 Hz). */
+export function onsetEnvelopeOfFile(mediaPath: string, hopSeconds = 0.01): { envelope: Float64Array; hopSeconds: number; durationSeconds: number } {
+  const sampleRate = 11025;
+  const samples = extractMonoPcm(mediaPath, sampleRate);
+  return { ...onsetEnvelope(samples, sampleRate, hopSeconds), durationSeconds: samples.length / sampleRate };
 }
 
 export type SceneCut = { seconds: number; ticks: string; score: number };

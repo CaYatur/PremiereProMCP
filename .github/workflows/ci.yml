@@ -58,6 +58,21 @@ jobs:
       - name: Transcript and silence-cut tests
         run: node scripts/test-transcript-and-cut.mjs
 
+      # Filler/stutter/retake detection and the transcript_edit plan/apply
+      # flow (remove, keep_only, reorder) against a mocked linked A/V timeline.
+      - name: Filler cut and text-based edit tests
+        run: node scripts/test-transcript-edit.mjs
+
+      # Speech-aware music ducking: region merge, ramps, clip edges, existing
+      # keyframes (skip/replace) and the marker mode.
+      - name: Music ducking tests
+        run: node scripts/test-duck-plan.mjs
+
+      # Tempo/phase on synthetic click tracks (90/120/128 BPM), beat snap and
+      # beat montage against a mocked timeline; the tool half needs ffmpeg.
+      - name: Beat grid, snap and montage tests
+        run: node scripts/test-beat-grid.mjs
+
       - name: Tool profile check
         run: node scripts/check-profiles.mjs
 

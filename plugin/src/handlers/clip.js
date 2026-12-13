@@ -399,7 +399,7 @@ module.exports = {
     );
   },
 
-  "clip.overwrite": async ({ sequenceId, trackType, trackIndex, projectItemId, atTicks }) => {
+  "clip.overwrite": async ({ sequenceId, trackType, trackIndex, projectItemId, atTicks, strictAudioTrack }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);
     await getTrack(sequence, trackType, trackIndex);
@@ -430,7 +430,10 @@ module.exports = {
       { label: "raw", item: projectItem },
     ];
     for (const variant of items) {
-      for (const aIdx of [audioTrackIndex, 1, 0, -1]) {
+      // strictAudioTrack: only the matching audio track. The fallbacks
+      // (A2, A1, none) could overwrite a music bed or dialogue on another
+      // track, so montage-style callers turn them off.
+      for (const aIdx of strictAudioTrack ? [audioTrackIndex] : [audioTrackIndex, 1, 0, -1]) {
         try {
           runTransaction(project, `PPMCP clip_overwrite ${variant.label} a=${aIdx}`, (compoundAction) => {
             const action = editor.createOverwriteItemAction(variant.item, time, videoTrackIndex, aIdx);
