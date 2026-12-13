@@ -49,6 +49,18 @@ All notable changes to PPMCP are documented here. Format loosely follows
   `audio.removeVolumeKeyframes`, `sequence.cloneReframe`,
   `effect.getMotion`; `clip.overwrite` takes `strictAudioTrack`.
 
+### Fixed
+
+- Clip indexes now follow timeline order. After a copy or move (for example a
+  `transcript_edit` reorder) Premiere returns a track's clips in storage
+  order, so `clip_list` and every tool that addresses "the next clip"
+  (`clip_roll`, `workflow_snap_cuts_to_beats`) could pick a clip that is not
+  the neighbour. Found in live testing: snap-to-beat failed on every cut
+  after a reorder.
+- `workflow_reframe_sequence` reads Position and Anchor Point when Premiere
+  returns them as the text "x,y". Before, every un-keyframed clip showed as
+  unverified and the moved-anchor check never ran.
+
 ### Changed
 
 - `workflow_duck_audio_under_markers` uses the same ramp planner as the new

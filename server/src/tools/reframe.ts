@@ -94,6 +94,14 @@ function isNum(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 function asPoint(v: unknown): Point | undefined {
+  // Some Premiere builds hand a point back as the text "x,y" instead of {x, y}.
+  if (typeof v === "string") {
+    const m = /^\s*(-?[\d.]+(?:e[+-]?\d+)?)\s*,\s*(-?[\d.]+(?:e[+-]?\d+)?)\s*$/i.exec(v);
+    if (!m) return undefined;
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : undefined;
+  }
   return v && typeof v === "object" && isNum((v as Point).x) && isNum((v as Point).y) ? (v as Point) : undefined;
 }
 

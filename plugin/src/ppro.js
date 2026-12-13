@@ -103,7 +103,20 @@ async function getTrack(sequence, trackType, trackIndex) {
 
 async function getTrackItems(track) {
   // Confirmed live shape: track.getTrackItems(1, false).
-  return track.getTrackItems(TRACK_ITEM_TYPE_CLIP, false);
+  const items = await track.getTrackItems(TRACK_ITEM_TYPE_CLIP, false);
+  if (!items || items.length < 2) return items;
+  // Premiere hands clips back in storage order, which stops being timeline
+  // order once clips are copied or moved (e.g. after a transcript reorder).
+  // Every clipIndex (clip_list, clip_roll's "next clip", ...) is an index
+  // into this list, so keep it in timeline order.
+  try {
+    const starts = await Promise.all(items.map(async (it) => BigInt((await it.getStartTime()).ticks)));
+    const order = items.map((_, i) => i);
+    order.sort((a, b) => (starts[a] < starts[b] ? -1 : starts[a] > starts[b] ? 1 : a - b));
+    return order.map((i) => items[i]);
+  } catch {
+    return items;
+  }
 }
 
 async function getClip(sequence, trackType, trackIndex, clipIndex) {
