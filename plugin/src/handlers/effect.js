@@ -651,6 +651,28 @@ module.exports = {
     }
   },
 
+  // Reframe (#16): the Motion values of one clip, and whether any of them
+  // is keyframed, so a reframe never flattens someone's animation.
+  "effect.getMotion": async (params) => {
+    const { item } = await getItem(params);
+    try {
+      const { components } = await getComponents(item);
+      for (const comp of components) {
+        const name = await getComponentDisplayName(comp);
+        if (name !== "Motion") continue;
+        const out = { hasMotion: true };
+        for (const p of await getComponentParams(comp)) {
+          const key = { Position: "position", Scale: "scale", "Scale Width": "scaleWidth", "Uniform Scale": "uniformScale", Rotation: "rotation", "Anchor Point": "anchor" }[p.displayName];
+          if (key) out[key] = await readParamValue(p);
+        }
+        return out;
+      }
+      return { hasMotion: false };
+    } catch (err) {
+      throw apiError("effect.getMotion", err);
+    }
+  },
+
   "effect.reset": async (params) => {
     // Remove every non-intrinsic component (keep Opacity / Motion / Vector Motion / Graphic Parameters).
     const { project, item } = await getItem(params);

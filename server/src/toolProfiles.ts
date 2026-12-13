@@ -19,7 +19,8 @@
 //   - `standard` — core + every tool with a recorded live pass in
 //                  `tmp-qa/smoke-all-*.json` (56 of 268 registered; 0 fail)
 //                  plus the atomics exercised in the real ~48s multi-track
-//                  session documented in README.md.
+//                  session documented in README.md, plus the 1.3.2 editing
+//                  tools run live on Premiere 27.0.
 //   - `full`     — the entire catalog, as before.
 //
 // Anything not listed here is still callable via `tool_invoke`. Adding a tool
@@ -166,11 +167,22 @@ const SESSION_VERIFIED_TOOLS = [
   "workflow_cleanup_test_sequences",
 ] as const;
 
+/** 1.3.2 editing tools run against a real Premiere Pro 27.0. */
+const LIVE_27_VERIFIED_TOOLS = [
+  "transcript_edit",
+  "workflow_duck_music_under_speech",
+  "analyze_beat_grid",
+  "workflow_snap_cuts_to_beats",
+  "workflow_beat_montage",
+  "workflow_reframe_sequence",
+] as const;
+
 const CORE = new Set<string>(CORE_TOOLS);
 const STANDARD = new Set<string>([
   ...CORE_TOOLS,
   ...SMOKE_VERIFIED_TOOLS,
   ...SESSION_VERIFIED_TOOLS,
+  ...LIVE_27_VERIFIED_TOOLS,
 ]);
 
 /** Meta-tools are registered separately by index.ts and are never filtered. */

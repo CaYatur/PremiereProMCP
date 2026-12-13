@@ -400,6 +400,7 @@ export const analyzeTools = [
       sensitivity: z.number().min(0.05).max(1).optional().default(0.35),
       minIntervalMs: z.number().optional().default(120),
       addMarkers: z.boolean().optional().default(false),
+      maxMarkers: z.number().int().min(0).max(2000).optional().default(500).describe("Most markers to add (was a fixed 40)."),
       sequenceId: z.string().optional(),
     },
     handler: async (p, ctx) => {
@@ -413,7 +414,7 @@ export const analyzeTools = [
       });
       const markers = [];
       if (p.addMarkers) {
-        for (const e of result.events.slice(0, 40)) {
+        for (const e of result.events.slice(0, p.maxMarkers)) {
           try {
             const data = await ctx.relay.call("marker.add", {
               sequenceId: p.sequenceId,

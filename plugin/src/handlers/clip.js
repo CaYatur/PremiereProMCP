@@ -251,14 +251,17 @@ async function splitOne(project, sequence, editor, ref, cut) {
     await runTransaction(project, "PPMCP clip_split trim", (c) => {
       c.addAction(item.createSetStartAction(tickTime(String(cut))));
     });
+    // The clone goes right up against the cut, then its head is extended to
+    // the old start, so the slip moves a long clip a short way. Slipping the
+    // short clone by the long side took up to a hundred transactions.
     await runTransaction(project, "PPMCP clip_split clone", (c) => {
-      c.addAction(editor.createCloneTrackItemAction(item, tickTime(String(-left)), 0, 0, trackType === "video", false));
+      c.addAction(editor.createCloneTrackItemAction(item, tickTime(String(-right)), 0, 0, trackType === "video", false));
     });
-    const clone = await findItemStartingAt(sequence, trackType, trackIndex, t.start, item);
-    if (!clone) throw new Error(`Cloned the ${trackType} item but could not find the clone at ${t.start}.`);
+    const clone = await findItemStartingAt(sequence, trackType, trackIndex, cut - right, item);
+    if (!clone) throw new Error(`Cloned the ${trackType} item but could not find the clone at ${cut - right}.`);
     await runEditsInOrder(project, "PPMCP clip_split fit", [
-      ...slipSteps(clone, { in: t.in + left, out: t.out }, -left),
-      { item: clone, edit: "end", ticks: cut },
+      { item: clone, edit: "in", ticks: t.in + right },
+      ...slipSteps(clone, { in: t.in + right, out: t.out }, -right),
     ]);
   }
 }
@@ -356,6 +359,59 @@ function timeFromTicks(atTicks) {
 }
 
 module.exports = {
+  // Several timeline edits in ONE transaction (one undo step). Don't assume it
+  // is atomic: the server checks the timeline after every call.
+  // Items are addressed by track and start time. Every action is built before
+  // the first is added, so a constructor that throws (Premiere 27.0: "The
+  // script object is no longer valid") leaves the compound action empty.
+  // Premiere checks each action against the timeline as it was before the
+  // transaction, so callers must not chain edits that depend on each other.
+  "timeline.batch": async ({ sequenceId, ops }) => {
+    const project = await getActiveProject();
+    const sequence = await getSequence(project, sequenceId);
+    const editor = await getEditor(sequence);
+    const find = async (ref) => {
+      const item = await findItemStartingAt(sequence, ref.trackType, ref.trackIndex, BigInt(ref.startTicks), null);
+      if (!item) {
+        const e = new Error(`No ${ref.trackType} item starts at ${ref.startTicks} on track ${ref.trackIndex}.`);
+        e.code = "NOT_FOUND";
+        throw e;
+      }
+      return item;
+    };
+    try {
+      const prepared = [];
+      for (const op of ops) {
+        if (op.op === "remove") {
+          const items = [];
+          for (const ref of op.items) items.push(await find(ref));
+          const selection = await buildSingleItemSelection(sequence, items[0]);
+          for (const item of items.slice(1)) selection.addItem(item);
+          const types = [...new Set(op.items.map((r) => r.trackType))];
+          const mediaType = types.length > 1 ? ppro.Constants.MediaType.ANY : types[0] === "audio" ? ppro.Constants.MediaType.AUDIO : ppro.Constants.MediaType.VIDEO;
+          prepared.push({ ...op, selection, mediaType });
+        } else if (op.op === "clone" || op.op === "setStart" || op.op === "setEnd") {
+          prepared.push({ ...op, ref: op.item, item: await find(op.item) });
+        } else {
+          throw invalidParams(`Unknown batch op "${op.op}".`);
+        }
+      }
+      await runTransaction(project, "PPMCP timeline_batch", (c) => {
+        const actions = prepared.map((p) => {
+          if (p.op === "remove") return editor.createRemoveItemsAction(p.selection, !!p.ripple, p.mediaType);
+          if (p.op === "setStart") return p.item.createSetStartAction(tickTime(p.ticks));
+          if (p.op === "setEnd") return p.item.createSetEndAction(tickTime(p.ticks));
+          const offset = BigInt(p.toTicks) - BigInt(p.ref.startTicks);
+          return editor.createCloneTrackItemAction(p.item, tickTime(String(offset)), 0, 0, p.ref.trackType === "video", false);
+        });
+        for (const action of actions) c.addAction(action);
+      });
+      return { applied: prepared.length };
+    } catch (err) {
+      throw apiError("timeline.batch", err);
+    }
+  },
+
   "clip.list": async ({ sequenceId, trackType, trackIndex }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);
@@ -399,7 +455,7 @@ module.exports = {
     );
   },
 
-  "clip.overwrite": async ({ sequenceId, trackType, trackIndex, projectItemId, atTicks }) => {
+  "clip.overwrite": async ({ sequenceId, trackType, trackIndex, projectItemId, atTicks, strictAudioTrack }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);
     await getTrack(sequence, trackType, trackIndex);
@@ -430,7 +486,10 @@ module.exports = {
       { label: "raw", item: projectItem },
     ];
     for (const variant of items) {
-      for (const aIdx of [audioTrackIndex, 1, 0, -1]) {
+      // strictAudioTrack: only the matching audio track. The fallbacks
+      // (A2, A1, none) could overwrite a music bed or dialogue on another
+      // track, so montage-style callers turn them off.
+      for (const aIdx of strictAudioTrack ? [audioTrackIndex] : [audioTrackIndex, 1, 0, -1]) {
         try {
           runTransaction(project, `PPMCP clip_overwrite ${variant.label} a=${aIdx}`, (compoundAction) => {
             const action = editor.createOverwriteItemAction(variant.item, time, videoTrackIndex, aIdx);
@@ -703,6 +762,57 @@ module.exports = {
       return { deleted: true, rippled: true, linkedDeleted: partners.length };
     } catch (err) {
       throw apiError("clip.rippleDelete", err);
+    }
+  },
+
+  // Copy a clip (and, by default, its linked audio/video halves) to the
+  // same tracks, offsetTicks later or earlier. Overwrite clone only
+  // (isInsert=false): on Premiere 26.3.2 an insert clone collapses the next
+  // audio clip to zero length, so insert is never used. The destination must
+  // be empty on every track involved, so nothing is overwritten.
+  "clip.clone": async ({ sequenceId, trackType, trackIndex, clipIndex, offsetTicks, includeLinked = true }) => {
+    const project = await getActiveProject();
+    const sequence = await getSequence(project, sequenceId);
+    const { item } = await getClip(sequence, trackType, trackIndex, clipIndex);
+    try {
+      const editor = await getEditor(sequence);
+      if (typeof editor.createCloneTrackItemAction !== "function") {
+        throw new Error("createCloneTrackItemAction is unavailable on this Premiere build.");
+      }
+      const offset = BigInt(offsetTicks);
+      if (offset === 0n) throw invalidParams("offsetTicks must not be 0.");
+      const partners = includeLinked === false ? [] : await findLinkedPartners(sequence, item, trackType);
+      const targets = [{ item, trackType, trackIndex }, ...partners];
+      const plans = [];
+      for (const ref of targets) {
+        const t = await itemTimes(ref.item);
+        const ds = t.start + offset;
+        const de = t.end + offset;
+        if (ds < 0n) throw invalidParams(`The copy would start before the sequence start (${ds}).`);
+        for (const other of await getTrackItems(await getTrack(sequence, ref.trackType, ref.trackIndex))) {
+          const o = await itemTimes(other);
+          if (o.start < de && o.end > ds) {
+            const e = new Error(`${ref.trackType} track ${ref.trackIndex} is not empty between ${ds} and ${de}; nothing was copied.`);
+            e.code = "CONFLICT";
+            throw e;
+          }
+        }
+        plans.push({ ref, ds, de });
+      }
+      const clones = [];
+      for (const { ref, ds, de } of plans) {
+        await runTransaction(project, "PPMCP clip_clone", (c) => {
+          // Created inside lockedAccess (required since Premiere 26.3).
+          c.addAction(editor.createCloneTrackItemAction(ref.item, tickTime(String(offset)), 0, 0, ref.trackType === "video", false));
+        });
+        const clone = await findItemStartingAt(sequence, ref.trackType, ref.trackIndex, ds, ref.item);
+        if (!clone) throw new Error(`Copied the ${ref.trackType} item but could not find the copy at ${ds}.`);
+        const ct = await itemTimes(clone);
+        clones.push({ trackType: ref.trackType, trackIndex: ref.trackIndex, startTicks: String(ct.start), endTicks: String(ct.end), expectedEndTicks: String(de) });
+      }
+      return { cloned: clones.length, clones, via: "createCloneTrackItemAction overwrite" };
+    } catch (err) {
+      throw apiError("clip.clone", err);
     }
   },
 

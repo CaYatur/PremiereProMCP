@@ -6,6 +6,92 @@ All notable changes to PPMCP are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- **Filler, stutter and retake cutting (#12).** `workflow_cut_fillers`
+  finds hesitation sounds (um, uh, ıı, eee...), stutters ("the the",
+  "th- the") and, on request, retakes (the last take is kept) in Premiere's
+  word-level transcript. The dry run returns every range with its reason and
+  a `planToken` (`addMarkers` marks them for review); `confirm: true` with
+  the token ripple-deletes them from the end backward, clip and linked
+  audio/video together. Words match whole, so "uhm" never matches inside
+  "human". `includeSilence` also cuts pauses (ffmpeg).
+  A range with nothing after it is lifted, so other tracks don't move for it;
+  earlier ranges ripple, which also pulls later clips on other tracks
+  forward. Planning is refused with `AV_OUT_OF_SYNC` when the media's video
+  and audio pieces don't line up.
+- **Text-based editing (#13).** `transcript_edit` edits a clip instance
+  through its transcript: `remove`, `keep_only` and `reorder` (move a block
+  in front of another segment), addressed by segment index, phrase (+
+  occurrence) or a from/to range. The dry run returns the resulting text and
+  a `planToken`. Reorder copies the block with an overwrite edit, never an
+  insert, and checks the layout after every step; other tracks don't move.
+- **Speech-aware music ducking (#14).** `workflow_duck_music_under_speech`
+  lowers a music track wherever speech is heard (from the transcript, or
+  from ffmpeg silence gaps) with smooth ramps, joins close regions so the
+  music doesn't pump, and brings each clip back to its own level. Existing
+  volume keyframes are left alone (`mode: "skip"`) or replaced.
+- **Beat grid and beat-synced editing (#15).** `analyze_beat_grid`
+  estimates BPM, beats and downbeats with a confidence value and can mark
+  beats or bars. `workflow_snap_cuts_to_beats` moves cuts onto the nearest
+  beat with roll edits, so the sequence keeps its length.
+  `workflow_beat_montage` lays clips on the beat (`beatsPerClip` as a number
+  or a pattern such as `[4,2,2]`). Low tempo confidence (tempo changes, free
+  time) is refused unless `bpm` and `offsetSeconds` are given.
+- **Vertical and square reframing (#16).** `workflow_reframe_sequence`
+  clones a sequence, sets the clone to 9:16, 1:1, 4:5 or an exact size, and
+  sets Motion Scale and Position on each video clip so it fills the frame
+  around a chosen focus point; several focus points on one clip become
+  Position keyframes. The source sequence is never changed. Clips with
+  keyframed motion, rotation, a moved anchor point or no media file (titles,
+  graphics, nested sequences) are left as they are and listed.
+  `workflow_reframe_preview` shows a clip's frame with the crop drawn on it.
+  If a Premiere build can't resize the clone, the error names the clone so
+  its frame size can be set by hand and the tool run again with
+  `targetSequenceId`.
+- Plugin: `clip.clone`, `audio.getVolumeKeyframes`,
+  `audio.removeVolumeKeyframes`, `sequence.cloneReframe`,
+  `effect.getMotion`; `clip.overwrite` takes `strictAudioTrack`.
+
+### Fixed
+
+- Filler, silence and transcript cuts are all or nothing per range, on video
+  and audio together. On Premiere 27.0 an edit can be rejected for a while
+  ("The script object is no longer valid"): each step is checked on the
+  timeline and tried again, and a range that still can't be cut after 5
+  minutes is put back as it was before the run stops (if Premiere won't allow
+  that either, the message says what to check). Each range takes a few
+  transactions (about 5 undo steps). Needs the updated panel.
+- `clip_split` near the end of a long clip now takes a few transactions
+  instead of dozens.
+- Clip indexes now follow timeline order. After a copy or move (for example a
+  `transcript_edit` reorder) Premiere returns a track's clips in storage
+  order, so `clip_list` and every tool that addresses "the next clip"
+  (`clip_roll`, `workflow_snap_cuts_to_beats`) could pick a clip that is not
+  the neighbour. Found in live testing: snap-to-beat failed on every cut
+  after a reorder.
+- `workflow_reframe_sequence` reads Position and Anchor Point when Premiere
+  returns them as the text "x,y". Before, every un-keyframed clip showed as
+  unverified and the moved-anchor check never ran.
+
+### Changed
+
+- `workflow_duck_audio_under_markers` uses the same ramp planner as the new
+  speech ducking.
+- `analyze_detect_onsets` and the `edit_run` silence and onset detection
+  steps add up to 500 markers by default (`maxMarkers`, up to 2000) instead
+  of stopping at 40.
+- README shows the total release download count (badge next to the version).
+- Docs: tool counts are 291 (full) / 118 (standard).
+- `transcript_edit`, `workflow_duck_music_under_speech`, `analyze_beat_grid`,
+  `workflow_snap_cuts_to_beats`, `workflow_beat_montage` and
+  `workflow_reframe_sequence` were verified live on Premiere Pro 27.0 and are
+  in the `standard` profile. `workflow_cut_fillers` and
+  `workflow_reframe_preview` are in `full`, reachable through `tool_search` /
+  `tool_invoke`. Still not tested live: filler, stutter and retake detection
+  on real speech, and recovery from a real "The script object is no longer
+  valid" rejection (only injected faults were run).
+
 ## [1.3.1] — 2026-10-15
 
 ### Security

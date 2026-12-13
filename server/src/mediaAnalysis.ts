@@ -144,29 +144,8 @@ export function detectOnsetsInFile(
   const sensitivity = Math.min(1, Math.max(0.05, opts.sensitivity ?? 0.35));
   const maxEvents = opts.maxEvents ?? 80;
 
-  const tmp = path.join(os.tmpdir(), `ppmcp-pcm-${Date.now()}.f32`);
-  try {
-    const r = runFfmpeg(
-      [
-        "-hide_banner",
-        "-y",
-        "-i",
-        mediaPath,
-        "-ac",
-        "1",
-        "-ar",
-        String(sampleRate),
-        "-f",
-        "f32le",
-        tmp,
-      ],
-      180000,
-    );
-    if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 4) {
-      throw new Error(`PCM extract failed: ${r.stderr.slice(-400)}`);
-    }
-    const buf = fs.readFileSync(tmp);
-    const samples = new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.byteLength / 4));
+  const samples = extractMonoPcm(mediaPath, sampleRate);
+  {
     const energies: number[] = [];
     for (let i = 0; i + hop <= samples.length; i += hop) {
       let sum = 0;
@@ -212,6 +191,22 @@ export function detectOnsetsInFile(
       };
     });
     return { events, sampleRate, engine: "ffmpeg-pcm-energy-peaks" };
+  }
+}
+
+/** Decode a media file's audio to mono float PCM with ffmpeg (fixed args;
+ * the path must be an existing file). */
+export function extractMonoPcm(mediaPath: string, sampleRate: number): Float32Array {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) throw new Error(`File not found: ${mediaPath}`);
+  const tmp = path.join(os.tmpdir(), `ppmcp-pcm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.f32`);
+  try {
+    const r = runFfmpeg(["-hide_banner", "-y", "-i", mediaPath, "-vn", "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", tmp], 180000);
+    if (!fs.existsSync(tmp) || fs.statSync(tmp).size < 4) {
+      throw new Error(`PCM extract failed: ${r.stderr.slice(-400)}`);
+    }
+    const buf = fs.readFileSync(tmp);
+    // Copy out of the Buffer pool so the samples are aligned and owned.
+    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + Math.floor(buf.byteLength / 4) * 4));
   } finally {
     try {
       fs.unlinkSync(tmp);
@@ -219,6 +214,53 @@ export function detectOnsetsInFile(
       /* ignore */
     }
   }
+}
+
+/**
+ * Onset strength envelope for beat tracking: per hop (default 10 ms), the
+ * rise in log energy (half-wave rectified) summed over three bands (low
+ * < 150 Hz for kicks, full band, high > 2 kHz for hats/snares). Frame k
+ * covers [k*hop, (k+1)*hop); its rise is reported at the frame centre.
+ */
+export function onsetEnvelope(samples: Float32Array, sampleRate: number, hopSeconds = 0.01): { envelope: Float64Array; hopSeconds: number } {
+  const hop = Math.max(1, Math.round(sampleRate * hopSeconds));
+  const frames = Math.floor(samples.length / hop);
+  const env = new Float64Array(frames);
+  const aLow = 1 - Math.exp((-2 * Math.PI * 150) / sampleRate);
+  const aHigh = 1 - Math.exp((-2 * Math.PI * 2000) / sampleRate);
+  let lp = 0;
+  let lp2 = 0;
+  const prev = [0, 0, 0];
+  const C = 1000;
+  for (let f = 0; f < frames; f++) {
+    let eLow = 0;
+    let eFull = 0;
+    let eHigh = 0;
+    for (let j = 0; j < hop; j++) {
+      const x = samples[f * hop + j]!;
+      lp += aLow * (x - lp);
+      lp2 += aHigh * (x - lp2);
+      const hi = x - lp2;
+      eLow += lp * lp;
+      eFull += x * x;
+      eHigh += hi * hi;
+    }
+    const cur = [Math.log1p(C * Math.sqrt(eLow / hop)), Math.log1p(C * Math.sqrt(eFull / hop)), Math.log1p(C * Math.sqrt(eHigh / hop))];
+    let flux = 0;
+    for (let b = 0; b < 3; b++) {
+      if (f > 0 && cur[b]! > prev[b]!) flux += cur[b]! - prev[b]!;
+      prev[b] = cur[b]!;
+    }
+    env[f] = flux;
+  }
+  return { envelope: env, hopSeconds: hop / sampleRate };
+}
+
+/** Onset envelope of a media file (ffmpeg decode at 11025 Hz). */
+export function onsetEnvelopeOfFile(mediaPath: string, hopSeconds = 0.01): { envelope: Float64Array; hopSeconds: number; durationSeconds: number } {
+  const sampleRate = 11025;
+  const samples = extractMonoPcm(mediaPath, sampleRate);
+  return { ...onsetEnvelope(samples, sampleRate, hopSeconds), durationSeconds: samples.length / sampleRate };
 }
 
 export type SceneCut = { seconds: number; ticks: string; score: number };
@@ -569,4 +611,66 @@ export function suggestCutPoints(
   }
   const max = opts.max ?? 120;
   return { suggestions: dedup.slice(0, max), engines };
+}
+
+export interface VideoProbe {
+  /** Display size in square pixels: sample aspect and rotation applied. */
+  width: number;
+  height: number;
+  /** Stored size and sample (pixel) aspect, as ffmpeg reports them. */
+  codedWidth: number;
+  codedHeight: number;
+  pixelAspect: number;
+  rotation: number;
+}
+
+/** Parse the first video stream of `ffmpeg -i` output. Exported for tests. */
+export function parseVideoProbe(stderr: string): VideoProbe | null {
+  const line = stderr.split(/\r?\n/).find((l) => /Stream #\d+:\d+.*: Video:/.test(l));
+  if (!line) return null;
+  const size = /,\s*(\d{2,5})x(\d{2,5})[\s,[]/.exec(`${line} `);
+  if (!size) return null;
+  const w = Number(size[1]);
+  const h = Number(size[2]);
+  const sar = /\[SAR (\d+):(\d+)/.exec(line);
+  const par = sar && Number(sar[2]) > 0 && Number(sar[1]) > 0 ? Number(sar[1]) / Number(sar[2]) : 1;
+  const rot = /rotation of (-?\d+(?:\.\d+)?) degrees/.exec(stderr) ?? /\brotate\s*:\s*(-?\d+)/.exec(stderr);
+  const rotation = rot ? Number(rot[1]) : 0;
+  const quarter = Math.abs(Math.round(rotation / 90)) % 2 === 1;
+  const dw = Math.round(w * par);
+  return { width: quarter ? h : dw, height: quarter ? dw : h, codedWidth: w, codedHeight: h, pixelAspect: par, rotation };
+}
+
+/** Picture size of a media file (ffmpeg, fixed args; the path must be an existing file). */
+export function probeVideoSize(mediaPath: string): VideoProbe | null {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) return null;
+  const r = runFfmpeg(["-hide_banner", "-i", mediaPath], 30000);
+  return parseVideoProbe(r.stderr);
+}
+
+/**
+ * One frame of a media file as PNG at `atSeconds` (display aspect, at most
+ * maxWidth wide), optionally with a rectangle drawn on it (normalized 0-1
+ * coordinates). Fixed ffmpeg args; numbers are formatted here, never passed
+ * through. The caller deletes the file.
+ */
+export function extractVideoFrame(
+  mediaPath: string,
+  atSeconds: number,
+  outPng: string,
+  opts: { maxWidth?: number; box?: { x0: number; y0: number; x1: number; y1: number } } = {},
+): boolean {
+  if (!fs.existsSync(mediaPath) || !fs.statSync(mediaPath).isFile()) return false;
+  const n = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0).toFixed(4);
+  const maxW = Math.max(64, Math.min(4096, Math.round(opts.maxWidth ?? 960)));
+  const filters = ["scale=trunc(iw*sar/2)*2:ih", "setsar=1", `scale='min(${maxW},iw)':-2`];
+  if (opts.box) {
+    const b = opts.box;
+    const w = Math.max(0, b.x1 - b.x0);
+    const h = Math.max(0, b.y1 - b.y0);
+    filters.push(`drawbox=x=iw*${n(b.x0)}:y=ih*${n(b.y0)}:w=iw*${n(w)}:h=ih*${n(h)}:color=yellow@0.9:t=4`);
+  }
+  const t = Math.max(0, Number.isFinite(atSeconds) ? atSeconds : 0).toFixed(3);
+  runFfmpeg(["-hide_banner", "-loglevel", "error", "-y", "-ss", t, "-i", mediaPath, "-frames:v", "1", "-vf", filters.join(","), outPng], 60000);
+  return fs.existsSync(outPng) && fs.statSync(outPng).size > 100;
 }

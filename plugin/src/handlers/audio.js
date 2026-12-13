@@ -191,6 +191,29 @@ async function applyLevelFromDb(project, item, db) {
   return { linear, readLinear, readDb, unityOk };
 }
 
+/** Sequence time <-> source (media) time for a track item. Keyframe times
+ * on a clip's params are media time (see createKeyframeAt in ppro.js). */
+async function timeMap(item) {
+  const start = BigInt((await item.getStartTime()).ticks);
+  const end = BigInt((await item.getEndTime()).ticks);
+  const inPoint = BigInt((await item.getInPoint()).ticks);
+  const outPoint = BigInt((await item.getOutPoint()).ticks);
+  const tl = end - start;
+  const src = outPoint - inPoint;
+  return {
+    start,
+    end,
+    toSource: (seq) => inPoint + (tl > 0n ? ((BigInt(seq) - start) * src) / tl : BigInt(seq) - start),
+    toSequence: (s) => start + (src > 0n ? ((BigInt(s) - inPoint) * tl) / src : BigInt(s) - inPoint),
+  };
+}
+
+async function levelKeyframeList(level) {
+  if (typeof level.getKeyframeListAsTickTimes !== "function") return [];
+  const list = (await level.getKeyframeListAsTickTimes()) || [];
+  return Array.from(list).map((t) => BigInt(String(t && t.ticks !== undefined ? t.ticks : t)));
+}
+
 module.exports = {
   "audio.setGain": async (params) => {
     const { project, item } = await getItem(params);
@@ -216,6 +239,66 @@ module.exports = {
       unityOk: result.unityOk,
       note: `Level linear ${result.linear.toFixed(4)} ≈ ${clampedDb} dB (0 dB unity; +15 dB = linear 1.0 max). Channel Volume not modified.`,
     };
+  },
+
+  // Volume > Level keyframes of one audio clip, in sequence time, with
+  // their level in dB. timeVarying false means no keyframes (one level).
+  "audio.getVolumeKeyframes": async (params) => {
+    const { item } = await getItem(params);
+    const { volume } = await findVolumeComponents(item);
+    const level = volume ? await findParam(volume, "Level") : undefined;
+    if (!level) throw apiError("audio.getVolumeKeyframes", new Error('Could not find a Volume/"Level" component param on this clip.'));
+    try {
+      const map = await timeMap(item);
+      const timeVarying = typeof level.isTimeVarying === "function" ? !!(await level.isTimeVarying()) : false;
+      const keyframes = [];
+      for (const src of timeVarying ? await levelKeyframeList(level) : []) {
+        let db;
+        try {
+          db = linearToDb(await level.getValueAtTime(tickTime(String(src))));
+        } catch {
+          /* value unreadable: time only */
+        }
+        keyframes.push({ sequenceTicks: String(map.toSequence(src)), sourceTicks: String(src), decibels: db });
+      }
+      return { timeVarying, keyframes, startDecibels: linearToDb(await readParamNumeric(level)), startTicks: String(map.start), endTicks: String(map.end) };
+    } catch (err) {
+      throw apiError("audio.getVolumeKeyframes", err);
+    }
+  },
+
+  // Remove Volume > Level keyframes between two sequence times (inclusive).
+  // Uses createRemoveKeyframeRangeAction, then removes any keyframe still in
+  // the range one by one, and reports what is left.
+  "audio.removeVolumeKeyframes": async (params) => {
+    const { project, item } = await getItem(params);
+    const { volume } = await findVolumeComponents(item);
+    const level = volume ? await findParam(volume, "Level") : undefined;
+    if (!level) throw apiError("audio.removeVolumeKeyframes", new Error('Could not find a Volume/"Level" component param on this clip.'));
+    try {
+      const map = await timeMap(item);
+      const a = map.toSource(params.startTicks);
+      const b = map.toSource(params.endTicks);
+      const inRange = async () => (await levelKeyframeList(level)).filter((t) => t >= a && t <= b);
+      const before = (await inRange()).length;
+      if (before === 0) return { removed: 0, remaining: 0 };
+      if (typeof level.createRemoveKeyframeRangeAction === "function") {
+        await runTransaction(project, "PPMCP audio remove volume keyframes", (c) => {
+          // Created inside lockedAccess (required since Premiere 26.3).
+          c.addAction(level.createRemoveKeyframeRangeAction(tickTime(String(a)), tickTime(String(b)), true));
+        });
+      }
+      for (const t of await inRange()) {
+        if (typeof level.createRemoveKeyframeAction !== "function") break;
+        await runTransaction(project, "PPMCP audio remove volume keyframe", (c) => {
+          c.addAction(level.createRemoveKeyframeAction(tickTime(String(t)), true));
+        });
+      }
+      const remaining = (await inRange()).length;
+      return { removed: before - remaining, remaining };
+    } catch (err) {
+      throw apiError("audio.removeVolumeKeyframes", err);
+    }
   },
 
   "audio.getGain": async (params) => {

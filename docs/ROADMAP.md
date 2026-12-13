@@ -113,6 +113,19 @@ that is currently impossible — not raise the count.
   variant), Windsurf, plus a generic stdio recipe, a no-client test command,
   and a troubleshooting table — in all seven READMEs.
 
+### Done in 1.3.2
+
+- **Editing workflows from the open issues (#12–#16).** Filler/stutter
+  cutting and text-based editing on Premiere's transcript, speech-aware music
+  ducking, beat grid + snap-to-beat + beat montage, and vertical/square
+  reframing of a cloned sequence. Each unlocks a workflow that wasn't
+  possible before; each has a dry run, and the cutting tools a `planToken`.
+  Covered by mocked-timeline tests in CI. Text-based editing, ducking, beat
+  sync and sequence reframing were verified live on Premiere Pro 27.0 and are
+  in the `standard` profile. Still open: filler/stutter/retake detection on
+  real speech, and recovery from a real "script object is no longer valid"
+  rejection.
+
 ### P0 — next
 
 **P0-1 · Real one-click install (`.ccx` + UPIA).**

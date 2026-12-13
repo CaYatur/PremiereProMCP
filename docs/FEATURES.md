@@ -1,7 +1,7 @@
 # Feature / Tool List
 
 > **⚠ IMPLEMENTATION STATUS (updated 2026-07-11, post-install real-app
-> testing pass):** 283 MCP tools are implemented in code (server
+> testing pass):** 291 MCP tools are implemented in code (server
 > `allTools`, `server/src/tools/index.ts` — counted at runtime: 228 in the
 > per-category files + 52 generated dedicated effect/audio/transition
 > shortcuts). Most of the catalog below is
@@ -292,6 +292,14 @@ see PLAN.md §3.
 | `workflow_clean_silence` | Detect and ripple-delete silence across a sequence or selection ❔ (delete step confirmed; silence *detection* is a from-scratch implementation) |
 | `workflow_cut_silence` | Two-step silence removal: dry-run plan (ranges, total seconds, padding, min cut, `planToken`), then `confirm` + token splits and ripple-deletes each range back to front ✅ (live-verified 2026-10-14: 5.48 s removed from an 11.84 s clip, speech intact) |
 | `transcript_get` / `transcript_find_phrase` | Premiere's own transcript at sequence time; find a phrase and optionally mark it ✅ (live-verified 2026-10-14) |
+| `workflow_cut_fillers` | Cut fillers (um, uh, ıı...), stutters and optional retakes from Premiere's word-level transcript; dry run + `planToken`, then ripple-delete back to front (#12) 🔧 (1.3.2; cutting run live on Premiere 27.0 with a custom word list and silence, recovery only with injected faults; detection on real speech and recovery from a real "script object is no longer valid" rejection not yet live-verified) |
+| `transcript_edit` | Paper edit on one clip instance's transcript: `remove`, `keep_only`, `reorder` by segment / phrase / range; reorder uses overwrite copies only (#13) ✅ (1.3.2, live-verified on Premiere 27.0: reorder) |
+| `workflow_duck_music_under_speech` | Duck a music track under speech (transcript or ffmpeg silence gaps) with ramps; existing volume keyframes skipped or replaced (#14) ✅ (1.3.2, live-verified on Premiere 27.0) |
+| `analyze_beat_grid` | BPM / beats / downbeats with confidence from ffmpeg onsets, mapped to sequence time; optional beat or bar markers (#15) ✅ (1.3.2, live-verified on Premiere 27.0) |
+| `workflow_snap_cuts_to_beats` | Roll cuts onto the nearest beat within a tolerance; sequence length unchanged; refuses low tempo confidence (#15) ✅ (1.3.2, live-verified on Premiere 27.0) |
+| `workflow_beat_montage` | Place clips on the beat, `beatsPerClip` number or pattern, overwrite + trim, empty range required (#15) ✅ (1.3.2, live-verified on Premiere 27.0) |
+| `workflow_reframe_sequence` | Clone the sequence at 9:16 / 1:1 / 4:5, set Motion Scale/Position per clip around a focus point (Position keyframes for several points); source never written (#16) ✅ (1.3.2, needs `createCloneAction` + `createSetSettingsAction`; live-verified on Premiere 27.0) |
+| `workflow_reframe_preview` | A frame of a clip's media with the reframe crop drawn on it (ffmpeg), for choosing focus points (#16) |
 | `workflow_prep_for_export` | Normalize audio loudness, check for offline media, and export with a named preset in one call |
 | `workflow_summarize_timeline` | Return a compact, model-readable summary of the current sequence (clips, gaps, duration, markers) |
 | `workflow_apply_chroma_key` | Add and configure a green/blue-screen key on a clip in one call 🔧 (`Ultra Key` live-confirmed to exist in the 105-filter catalog; parameter mapping not yet probed) |

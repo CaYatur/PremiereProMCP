@@ -8,6 +8,12 @@ import { formatRelayError } from "../toolDefinition.js";
 import { callExportSequence } from "../exportPreset.js";
 // text paths go through textEngine (UXP → hybrid → CEP → PNG)
 
+/** How many markers a detect op may add: step.maxMarkers (default 500, at most 2000). */
+function markerCap(step: Record<string, unknown>): number {
+  const n = Number(step.maxMarkers ?? 500);
+  return Number.isFinite(n) ? Math.max(0, Math.min(2000, Math.floor(n))) : 500;
+}
+
 const TICKS_PER_SECOND = 254016000000n;
 
 export type OpResult = {
@@ -958,7 +964,7 @@ async function runOpInner(ctx: ToolContext, step: EditOp): Promise<OpResult> {
         minDuration: Number(step.minDuration ?? 0.35),
       });
       if (step.addMarkers) {
-        for (const r of det.regions.slice(0, 40)) {
+        for (const r of det.regions.slice(0, markerCap(step))) {
           try {
             await ctx.relay.call("marker.add", {
               sequenceId: step.sequenceId,
@@ -984,7 +990,7 @@ async function runOpInner(ctx: ToolContext, step: EditOp): Promise<OpResult> {
         sensitivity: Number(step.sensitivity ?? 0.35),
       });
       if (step.addMarkers) {
-        for (const e of det.events.slice(0, 40)) {
+        for (const e of det.events.slice(0, markerCap(step))) {
           try {
             await ctx.relay.call("marker.add", {
               sequenceId: step.sequenceId,

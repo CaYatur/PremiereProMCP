@@ -35,6 +35,13 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      # The silence, beat and reframe tests decode real media through ffmpeg.
+      # Ubuntu gets it from apt so those halves run in CI; on Windows they are
+      # skipped (each suite says so in its output).
+      - name: Install ffmpeg (ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+
       - name: Build all workspaces
         run: npm run build
 
@@ -57,6 +64,31 @@ jobs:
       # dry-run / planToken / back-to-front apply flow of workflow_cut_silence.
       - name: Transcript and silence-cut tests
         run: node scripts/test-transcript-and-cut.mjs
+
+      # Filler/stutter/retake detection and the transcript_edit plan/apply
+      # flow (remove, keep_only, reorder) against a mocked linked A/V timeline.
+      - name: Filler cut and text-based edit tests
+        run: node scripts/test-transcript-edit.mjs
+
+      # Each cut range is all or nothing, with Premiere's rejected edits,
+      # timeouts and hard failures injected into a simulated timeline.
+      - name: All-or-nothing cut tests
+        run: node scripts/test-cut-atomic.mjs
+
+      # Speech-aware music ducking: region merge, ramps, clip edges, existing
+      # keyframes (skip/replace) and the marker mode.
+      - name: Music ducking tests
+        run: node scripts/test-duck-plan.mjs
+
+      # Tempo/phase on synthetic click tracks (90/120/128 BPM), beat snap and
+      # beat montage against a mocked timeline; the tool half needs ffmpeg.
+      - name: Beat grid, snap and montage tests
+        run: node scripts/test-beat-grid.mjs
+
+      # Reframe to 9:16 / 1:1 / 4:5: framing math, ffmpeg probe parsing, and
+      # clone + resize + Motion against a mocked Premiere (needs ffmpeg).
+      - name: Reframe tests
+        run: node scripts/test-reframe.mjs
 
       - name: Tool profile check
         run: node scripts/check-profiles.mjs

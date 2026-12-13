@@ -21,6 +21,10 @@ import { convenienceTools } from "./convenience.js";
 import { agentOrchestrationTools } from "./agentOrchestration.js";
 import { checkpointTools } from "./checkpoint.js";
 import { transcriptTools } from "./transcript.js";
+import { transcriptEditTools } from "./transcriptEdit.js";
+import { speechDuckTools } from "./speechDuck.js";
+import { beatTools } from "./beats.js";
+import { reframeTools } from "./reframe.js";
 
 // Tool surface:
 // 1) agentOrchestration FIRST in catalog intent (models should prefer these)
@@ -47,6 +51,10 @@ export const allTools = [
   ...mediaTools,
   ...analyzeTools,
   ...transcriptTools,
+  ...transcriptEditTools,
+  ...speechDuckTools,
+  ...beatTools,
+  ...reframeTools,
   ...batchTools,
   ...visionTools,
   ...convenienceTools,
