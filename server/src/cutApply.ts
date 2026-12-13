@@ -6,7 +6,7 @@
  * For each range, latest first: find the clip that covers it, split at the
  * range end and start (clip.split also splits the linked A/V halves), then
  * ripple-delete the isolated piece (clip.rippleDelete takes the linked half
- * with it). Stops at the first failure: ranges earlier in time are still
+ * with it), or lift it when no clip follows it on the track. Stops at the first failure: ranges earlier in time are still
  * valid, so the caller can re-plan and continue.
  *
  * Mutating relay calls are spaced by at least PPMCP_MIN_TOOL_MS (220 ms by
@@ -82,7 +82,11 @@ export async function applyCutPlan(
       const piece = items.find((i) => BigInt(i.startTicks ?? "-1") === a && BigInt(i.endTicks ?? "-1") === b);
       if (!piece) throw new Error("could not isolate the range after splitting");
       await pace();
-      await ctx.relay.call("clip.rippleDelete", { ...ref, clipIndex: piece.clipIndex });
+      // With nothing later on the track there is no gap to close, and rippling
+      // would still drag clips on other tracks back (an overlay over a removed
+      // tail jumped to 0s), so lift the piece instead.
+      const followed = items.some((i) => BigInt(i.startTicks ?? "-1") >= b);
+      await ctx.relay.call(followed ? "clip.rippleDelete" : "clip.lift", { ...ref, clipIndex: piece.clipIndex });
       results.push({ ok: true, startSeconds: sec(a), endSeconds: sec(b), ...(c.reason ? { reason: c.reason } : {}) });
       opts.onProgress?.(results.length, ranges.length);
     } catch (e) {
@@ -91,7 +95,7 @@ export async function applyCutPlan(
         startSeconds: sec(a),
         endSeconds: sec(b),
         ...(c.reason ? { reason: c.reason } : {}),
-        error: e instanceof Error ? e.message : String(e),
+        error: `${e instanceof Error ? e.message : String(e)} This range may be left half done (audio and video out of step): check it and use Edit > Undo before planning again.`,
       });
       break; // later-in-time ranges are already done; earlier ones are still valid for a re-plan
     }

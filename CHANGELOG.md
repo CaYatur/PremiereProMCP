@@ -16,6 +16,10 @@ All notable changes to PPMCP are documented here. Format loosely follows
   the token ripple-deletes them from the end backward, clip and linked
   audio/video together. Words match whole, so "uhm" never matches inside
   "human". `includeSilence` also cuts pauses (ffmpeg).
+  A range with nothing after it is lifted, so other tracks don't move for it;
+  earlier ranges ripple, which also pulls later clips on other tracks
+  forward. Planning is refused with `AV_OUT_OF_SYNC` when the media's video
+  and audio pieces don't line up.
 - **Text-based editing (#13).** `transcript_edit` edits a clip instance
   through its transcript: `remove`, `keep_only` and `reorder` (move a block
   in front of another segment), addressed by segment index, phrase (+

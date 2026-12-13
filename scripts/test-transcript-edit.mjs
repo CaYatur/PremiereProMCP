@@ -21,6 +21,7 @@ const { detectCuts, DEFAULT_FILLERS, DEFAULT_STUTTER_EXCEPTIONS, validateWordLis
 const { planRangeCuts } = await imp("server/dist/rangeCuts.js");
 const { planTranscriptEdit, phraseSpans } = await imp("server/dist/transcriptEditPlan.js");
 const { transcriptEditTools } = await imp("server/dist/tools/transcriptEdit.js");
+const { applyCutPlan } = await imp("server/dist/cutApply.js");
 
 const T = 254016000000n;
 const t = (s) => String(BigInt(Math.round(s * 1000)) * (T / 1000n));
@@ -440,6 +441,25 @@ for (const moveLinked of [false, true]) {
     assert.equal(dry.data.resultingTranscript, "Hello and welcome. Cats are great. Today we talk about cats. Thanks for watching cats.");
   });
 }
+
+await test("e2e apply: a range with nothing after it is lifted, so other tracks don't move for it", async () => {
+  const tl = makeTimeline("");
+  const overlay = { type: "video", index: 1, start: BigInt(t(8.4)), end: BigInt(t(9.4)), in: 0n, pid: "other", path: "C:\\Footage\\broll.mp4" };
+  tl.items().push(overlay);
+  const range = (a, b) => ({ trackType: "video", trackIndex: 0, startTicks: t(a), endTicks: t(b) });
+  const r = await applyCutPlan(tl, undefined, [range(8, 10), range(2, 3)]);
+  assert.equal(r.done, 2, JSON.stringify(r.results));
+  assert.deepEqual(tl.calls.filter((c) => c === "clip.lift" || c === "clip.rippleDelete"), ["clip.lift", "clip.rippleDelete"]);
+  // Only the 1 s ripple of the mid-timeline cut moves the overlay.
+  assert.ok(near(sec(overlay.start), 7.4, 0.001), String(sec(overlay.start)));
+});
+
+await test("e2e: video and audio that don't line up are refused before planning", async () => {
+  const tl = makeTimeline(transcriptJson([["s1", lay(0, [["So", 0.3], ["um", 0.3, 0.2], ["yes.", 0.4]])]]));
+  tl.items().find((i) => i.type === "audio").start = BigInt(t(0.4));
+  await assert.rejects(call("workflow_cut_fillers", { projectItemId: PID }, tl), /AV_OUT_OF_SYNC/);
+  assert.deepEqual(tl.calls.filter((c) => MUTATING.includes(c)), []);
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

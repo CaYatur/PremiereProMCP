@@ -62,11 +62,28 @@ async function loadOrExplain(ctx: Ctx, p: { sequenceId?: string; mediaPath?: str
   }
 }
 
+/** Cuts are planned from one half and applied to both, so a video and an
+ * audio piece of the media that overlap must share start, end and in point.
+ * Otherwise (a split that stopped halfway, or a J/L cut) cutting would push
+ * them further apart. */
+function requireAlignedHalves(clips: PlacedClip[]) {
+  const key = (c: PlacedClip) => `${c.startTicks}:${c.endTicks}:${c.inPointTicks}`;
+  for (const c of clips) {
+    const others = clips.filter((o) => o.trackType !== c.trackType);
+    if (others.some((o) => key(o) === key(c))) continue;
+    const hit = others.find((o) => BigInt(o.startTicks ?? "0") < BigInt(c.endTicks ?? "0") && BigInt(o.endTicks ?? "0") > BigInt(c.startTicks ?? "0"));
+    if (!hit) continue; // video-only or audio-only use of the media
+    const at = (x: PlacedClip) => `${x.trackType} ${sec(x.startTicks ?? "0")}-${sec(x.endTicks ?? "0")}s`;
+    throw new Error(`[AV_OUT_OF_SYNC] The video and audio of this media don't line up (${at(c)}, ${at(hit)}). Nothing was changed. Undo a half-finished cut, or line the two up, then run the dry run again.`);
+  }
+}
+
 function wordsFor(transcript: ParsedTranscript, clips: PlacedClip[], mediaPath: string | undefined, projectItemId: string) {
   // Prefer the project item id: it also matches clips whose path can't be read.
   const own = clips.filter((c) => (c as PlacedClip & { projectItemId?: string }).projectItemId === projectItemId);
   const scope = own.length ? own : mediaPath ? clips.filter((c) => sameMediaPath(c.mediaFilePath, mediaPath)) : [];
   if (!scope.length) throw new Error("[CLIP_NOT_IN_SEQUENCE] No clip of this media is in the sequence.");
+  requireAlignedHalves(scope);
   return { scope, mapped: mapTranscriptToSequence(transcript, scope, undefined, "words") };
 }
 
@@ -266,7 +283,7 @@ export const transcriptEditTools = [
     name: "workflow_cut_fillers",
     title: "Cut filler words, stutters and retakes (dry run, then confirm)",
     description:
-      "Remove hesitation sounds (um, uh, ıı, eee...), stutters (\"the the\", \"th- the\") and, if asked, retakes (a restarted sentence: the last take is kept) using Premiere's own word-level transcript. Step 1 (confirm omitted): returns the PLAN (every range with its reason and words, total seconds) and a planToken; nothing changes, and addMarkers: true marks each range on the timeline for review. Step 2: same settings plus confirm: true and the planToken; it re-plans, refuses if anything changed, then ripple-deletes each range from the end backward (the clip and its linked audio/video). Words are matched whole, so \"uhm\" never matches inside \"human\". Premiere's Speech to Text often leaves fillers out of the transcript; includeSilence: true also cuts the pauses (ffmpeg). Errors: [NO_TRANSCRIPT], [CLIP_NOT_IN_SEQUENCE], [STALE_PLAN].",
+      "Remove hesitation sounds (um, uh, ıı, eee...), stutters (\"the the\", \"th- the\") and, if asked, retakes (a restarted sentence: the last take is kept) using Premiere's own word-level transcript. Step 1 (confirm omitted): returns the PLAN (every range with its reason and words, total seconds) and a planToken; nothing changes, and addMarkers: true marks each range on the timeline for review. Step 2: same settings plus confirm: true and the planToken; it re-plans, refuses if anything changed, then ripple-deletes each range from the end backward (the clip and its linked audio/video). Premiere's ripple also moves later clips on other tracks earlier by the same time; a clip that spans a cut (a music bed) stays where it is. A range with nothing after it on the track is lifted, so other tracks don't move for it. Words are matched whole, so \"uhm\" never matches inside \"human\". Premiere's Speech to Text often leaves fillers out of the transcript; includeSilence: true also cuts the pauses (ffmpeg). Errors: [NO_TRANSCRIPT], [CLIP_NOT_IN_SEQUENCE], [AV_OUT_OF_SYNC], [STALE_PLAN].",
     inputSchema: {
       ...source,
       words: z.array(z.string()).max(200).optional().describe("Your own filler list (1-5 words each). Default: hesitation sounds for the language."),
@@ -389,7 +406,7 @@ export const transcriptEditTools = [
         { onProgress: (n, all) => console.error(`[ppmcp-server] workflow_cut_fillers: ${n}/${all} range(s) cut`) },
       );
       return {
-        text: `Filler cut applied: ${done}/${plan.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < plan.ranges.length ? " Stopped at the first failure; run the dry run again for the rest." : ""} Undo with Edit > Undo (about 3 steps per cut).`,
+        text: `Filler cut applied: ${done}/${plan.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < plan.ranges.length ? " Stopped at the first failure: Undo that range in Premiere (it may be half split), then run the dry run again." : ""} Undo with Edit > Undo (many steps per cut).`,
         data: { applied: true, planToken: plan.token, appliedCuts: done, results, totalSecondsRemoved: removedSeconds, plannedSeconds: total, notes },
       };
     },
@@ -399,7 +416,7 @@ export const transcriptEditTools = [
     name: "transcript_edit",
     title: "Edit the timeline by editing the transcript (dry run, then confirm)",
     description:
-      'Paper edit on Premiere\'s own transcript of one clip instance. Operations: remove (cut these words), keep_only (cut everything else in that instance), reorder (move one block in front of another segment; send it as the only operation). Address text by segments (indexes from transcript_get level "segments"), phrase (+ occurrence when it is spoken more than once), or from + to (inclusive). Step 1 (confirm omitted) returns the ranges, the resultingTranscript text and a planToken; nothing changes. Step 2: same operations plus confirm: true and the planToken; it re-plans and refuses if anything changed. remove/keep_only ripple-delete from the end backward (clip + linked audio/video). reorder splits at the block edges, copies the first piece to empty space after the end of the sequence (overwrite copy, never insert), lifts it, moves the second piece left and moves the copy into place, checking the layout after each step; other tracks (titles, music) don\'t move. Errors: [AMBIGUOUS_PHRASE] (lists the times), [PHRASE_NOT_FOUND], [SEGMENT_NOT_FOUND], [OVERLAPPING_OPS], [UNSUPPORTED_OP], [NO_TRANSCRIPT], [STALE_PLAN], [REORDER_FAILED].',
+      'Paper edit on Premiere\'s own transcript of one clip instance. Operations: remove (cut these words), keep_only (cut everything else in that instance), reorder (move one block in front of another segment; send it as the only operation). Address text by segments (indexes from transcript_get level "segments"), phrase (+ occurrence when it is spoken more than once), or from + to (inclusive). Step 1 (confirm omitted) returns the ranges, the resultingTranscript text and a planToken; nothing changes. Step 2: same operations plus confirm: true and the planToken; it re-plans and refuses if anything changed. remove/keep_only ripple-delete from the end backward (clip + linked audio/video). reorder splits at the block edges, copies the first piece to empty space after the end of the sequence (overwrite copy, never insert), lifts it, moves the second piece left and moves the copy into place, checking the layout after each step; other tracks (titles, music) don\'t move. Errors: [AMBIGUOUS_PHRASE] (lists the times), [PHRASE_NOT_FOUND], [SEGMENT_NOT_FOUND], [OVERLAPPING_OPS], [UNSUPPORTED_OP], [NO_TRANSCRIPT], [AV_OUT_OF_SYNC], [STALE_PLAN], [REORDER_FAILED].',
     inputSchema: {
       ...source,
       instance: z.number().int().min(0).optional().describe("Which placement of the media (0-based, timeline order). Required when the media is in the sequence more than once."),
@@ -472,7 +489,7 @@ export const transcriptEditTools = [
         { onProgress: (n, all) => console.error(`[ppmcp-server] transcript_edit: ${n}/${all} range(s) cut`) },
       );
       return {
-        text: `Transcript edit applied: ${done}/${rp.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < rp.ranges.length ? " Stopped at the first failure; run the dry run again for the rest." : ""} Undo with Edit > Undo.`,
+        text: `Transcript edit applied: ${done}/${rp.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < rp.ranges.length ? " Stopped at the first failure: Undo that range in Premiere (it may be half split), then run the dry run again." : ""} Undo with Edit > Undo.`,
         data: { applied: true, planToken: rp.token, appliedCuts: done, results, totalSecondsRemoved: removedSeconds, resultingTranscript: plan.resultingTranscript },
       };
     },

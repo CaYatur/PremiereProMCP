@@ -251,14 +251,17 @@ async function splitOne(project, sequence, editor, ref, cut) {
     await runTransaction(project, "PPMCP clip_split trim", (c) => {
       c.addAction(item.createSetStartAction(tickTime(String(cut))));
     });
+    // The clone goes right up against the cut, then its head is extended to
+    // the old start, so the slip moves a long clip a short way. Slipping the
+    // short clone by the long side took up to a hundred transactions.
     await runTransaction(project, "PPMCP clip_split clone", (c) => {
-      c.addAction(editor.createCloneTrackItemAction(item, tickTime(String(-left)), 0, 0, trackType === "video", false));
+      c.addAction(editor.createCloneTrackItemAction(item, tickTime(String(-right)), 0, 0, trackType === "video", false));
     });
-    const clone = await findItemStartingAt(sequence, trackType, trackIndex, t.start, item);
-    if (!clone) throw new Error(`Cloned the ${trackType} item but could not find the clone at ${t.start}.`);
+    const clone = await findItemStartingAt(sequence, trackType, trackIndex, cut - right, item);
+    if (!clone) throw new Error(`Cloned the ${trackType} item but could not find the clone at ${cut - right}.`);
     await runEditsInOrder(project, "PPMCP clip_split fit", [
-      ...slipSteps(clone, { in: t.in + left, out: t.out }, -left),
-      { item: clone, edit: "end", ticks: cut },
+      { item: clone, edit: "in", ticks: t.in + right },
+      ...slipSteps(clone, { in: t.in + right, out: t.out }, -right),
     ]);
   }
 }
