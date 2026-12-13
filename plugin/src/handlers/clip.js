@@ -359,6 +359,58 @@ function timeFromTicks(atTicks) {
 }
 
 module.exports = {
+  // Several timeline edits in ONE transaction: they all happen or none does.
+  // Items are addressed by track and start time. Every action is built before
+  // the first is added, so a constructor that throws (Premiere 27.0: "The
+  // script object is no longer valid") leaves the compound action empty.
+  // Premiere checks each action against the timeline as it was before the
+  // transaction, so callers must not chain edits that depend on each other.
+  "timeline.batch": async ({ sequenceId, ops }) => {
+    const project = await getActiveProject();
+    const sequence = await getSequence(project, sequenceId);
+    const editor = await getEditor(sequence);
+    const find = async (ref) => {
+      const item = await findItemStartingAt(sequence, ref.trackType, ref.trackIndex, BigInt(ref.startTicks), null);
+      if (!item) {
+        const e = new Error(`No ${ref.trackType} item starts at ${ref.startTicks} on track ${ref.trackIndex}.`);
+        e.code = "NOT_FOUND";
+        throw e;
+      }
+      return item;
+    };
+    try {
+      const prepared = [];
+      for (const op of ops) {
+        if (op.op === "remove") {
+          const items = [];
+          for (const ref of op.items) items.push(await find(ref));
+          const selection = await buildSingleItemSelection(sequence, items[0]);
+          for (const item of items.slice(1)) selection.addItem(item);
+          const types = [...new Set(op.items.map((r) => r.trackType))];
+          const mediaType = types.length > 1 ? ppro.Constants.MediaType.ANY : types[0] === "audio" ? ppro.Constants.MediaType.AUDIO : ppro.Constants.MediaType.VIDEO;
+          prepared.push({ ...op, selection, mediaType });
+        } else if (op.op === "clone" || op.op === "setStart" || op.op === "setEnd") {
+          prepared.push({ ...op, ref: op.item, item: await find(op.item) });
+        } else {
+          throw invalidParams(`Unknown batch op "${op.op}".`);
+        }
+      }
+      await runTransaction(project, "PPMCP timeline_batch", (c) => {
+        const actions = prepared.map((p) => {
+          if (p.op === "remove") return editor.createRemoveItemsAction(p.selection, !!p.ripple, p.mediaType);
+          if (p.op === "setStart") return p.item.createSetStartAction(tickTime(p.ticks));
+          if (p.op === "setEnd") return p.item.createSetEndAction(tickTime(p.ticks));
+          const offset = BigInt(p.toTicks) - BigInt(p.ref.startTicks);
+          return editor.createCloneTrackItemAction(p.item, tickTime(String(offset)), 0, 0, p.ref.trackType === "video", false);
+        });
+        for (const action of actions) c.addAction(action);
+      });
+      return { applied: prepared.length };
+    } catch (err) {
+      throw apiError("timeline.batch", err);
+    }
+  },
+
   "clip.list": async ({ sequenceId, trackType, trackIndex }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);

@@ -1205,7 +1205,7 @@ export const workflowTools = [
         onProgress: (n, total) => console.error(`[ppmcp-server] workflow_cut_silence: ${n}/${total} range(s) cut`),
       });
       return {
-        text: `Silence cut applied: ${done}/${plan.cuts.length} range(s) ripple-deleted, ~${removed}s removed.${done < plan.cuts.length ? " Stopped at the first failure; its error in results says what to do next." : ""} Undo with Edit > Undo (many steps per cut).`,
+        text: `Silence cut applied: ${done}/${plan.cuts.length} range(s) ripple-deleted, ~${removed}s removed.${done < plan.cuts.length ? " Stopped at the first failure; its error in results says what to do next." : ""} Undo with Edit > Undo (about 5 steps per cut).`,
         data: { applied: true, planToken: plan.token, results, totalSecondsRemoved: removed, plannedSeconds: totalSec },
       };
     },

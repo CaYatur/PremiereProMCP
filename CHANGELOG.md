@@ -55,10 +55,14 @@ All notable changes to PPMCP are documented here. Format loosely follows
 
 ### Fixed
 
+- Filler, silence and transcript cuts are all or nothing per range, on video
+  and audio together. On Premiere 27.0 an edit can be rejected for a while
+  ("The script object is no longer valid"): each step is checked on the
+  timeline and tried again, and a range that still can't be cut after 5
+  minutes is put back as it was before the run stops. Each range takes a few
+  transactions (about 5 undo steps). Needs the updated panel.
 - `clip_split` near the end of a long clip now takes a few transactions
-  instead of dozens. On Premiere 27.0 an edit can still fail with "The script
-  object is no longer valid" for a while; the cut stops there and its error
-  says whether the timeline needs an Undo.
+  instead of dozens.
 - Clip indexes now follow timeline order. After a copy or move (for example a
   `transcript_edit` reorder) Premiere returns a track's clips in storage
   order, so `clip_list` and every tool that addresses "the next clip"

@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { applyBatch } from "./mock-timeline.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const imp = (rel) => import(pathToFileURL(path.join(root, rel)).href);
@@ -196,6 +197,12 @@ if (!ff) {
           if (method === "track.list") return [{ trackType: "audio", trackIndex: 0 }];
           if (method === "clip.list") return view();
           if (method === "sequence.getSettings") return { timebaseTicksPerFrame: String(FRAME) };
+          if (method === "timeline.batch") {
+            const flat = items.map((i) => ({ ...i, trackType: "audio", trackIndex: 0 }));
+            items = applyBatch(flat, p.ops, { type: "trackType", index: "trackIndex", start: "startTicks", end: "endTicks", inPoint: "inPointTicks" })
+              .sort((a, b) => (a.startTicks < b.startTicks ? -1 : 1));
+            return { applied: p.ops.length };
+          }
           if (method === "clip.split") {
             const at = BigInt(p.atTicks);
             const it = items[p.clipIndex];
@@ -226,12 +233,12 @@ if (!ff) {
     assert.equal(dry.data.cuts.length, 2, JSON.stringify(dry.data.cuts));
     assert.ok(near(dry.data.cuts[0].startSeconds, 1.6, 0.05) && near(dry.data.cuts[0].endSeconds, 4.4, 0.05), JSON.stringify(dry.data.cuts));
     assert.ok(near(dry.data.cuts[1].startSeconds, 6.6, 0.05) && near(dry.data.cuts[1].endSeconds, 8.9, 0.05), JSON.stringify(dry.data.cuts));
-    assert.ok(!tl.calls.includes("clip.split") && !tl.calls.includes("clip.rippleDelete"));
+    assert.ok(!tl.calls.includes("timeline.batch"));
   });
   const bad = await tool.handler(args({ confirm: true, planToken: "nope" }), tl);
   await test("e2e: confirm with a wrong planToken is refused and changes nothing", () => {
     assert.equal(bad.data.refused, true);
-    assert.ok(!tl.calls.includes("clip.split") && !tl.calls.includes("clip.rippleDelete"));
+    assert.ok(!tl.calls.includes("timeline.batch"));
     assert.equal(JSON.stringify(bad).includes(dry.data.planToken), false, "refusal must not leak the token");
   });
   const applied = await tool.handler(args({ confirm: true, planToken: dry.data.planToken }), tl);

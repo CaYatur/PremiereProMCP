@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { applyBatch } from "./mock-timeline.mjs";
 
 process.env.PPMCP_MIN_TOOL_MS = "0";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -290,6 +291,10 @@ function makeTimeline(json, len = 10, { moveLinked = false } = {}) {
             return { mediaFilePath: MEDIA };
           case "marker.add":
             return { added: true };
+          case "timeline.batch": {
+            items = applyBatch(items, p.ops, { type: "type", index: "index", start: "start", end: "end", inPoint: "in" });
+            return { applied: p.ops.length };
+          }
           case "clip.split": {
             const host = get(p);
             const at = BigInt(p.atTicks);
@@ -338,7 +343,7 @@ function makeTimeline(json, len = 10, { moveLinked = false } = {}) {
     },
   };
 }
-const MUTATING = ["clip.split", "clip.rippleDelete", "clip.lift", "clip.clone", "clip.move", "marker.add"];
+const MUTATING = ["timeline.batch", "clip.split", "clip.rippleDelete", "clip.lift", "clip.clone", "clip.move", "marker.add"];
 const tool = (name) => transcriptEditTools.find((x) => x.name === name);
 /** Source seconds heard at each sequence second, from track type. */
 const sourceAt = (items, type, s) => {
@@ -449,9 +454,9 @@ await test("e2e apply: a range with nothing after it is lifted, so other tracks 
   const range = (a, b) => ({ trackType: "video", trackIndex: 0, startTicks: t(a), endTicks: t(b) });
   const r = await applyCutPlan(tl, undefined, [range(8, 10), range(2, 3)]);
   assert.equal(r.done, 2, JSON.stringify(r.results));
-  assert.deepEqual(tl.calls.filter((c) => c === "clip.lift" || c === "clip.rippleDelete"), ["clip.lift", "clip.rippleDelete"]);
   // Only the 1 s ripple of the mid-timeline cut moves the overlay.
-  assert.ok(near(sec(overlay.start), 7.4, 0.001), String(sec(overlay.start)));
+  const moved = tl.items().find((i) => i.pid === "other");
+  assert.ok(near(sec(moved.start), 7.4, 0.001), String(sec(moved.start)));
 });
 
 await test("e2e: video and audio that don't line up are refused before planning", async () => {
