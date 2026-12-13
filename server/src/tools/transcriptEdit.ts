@@ -406,7 +406,7 @@ export const transcriptEditTools = [
         { onProgress: (n, all) => console.error(`[ppmcp-server] workflow_cut_fillers: ${n}/${all} range(s) cut`) },
       );
       return {
-        text: `Filler cut applied: ${done}/${plan.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < plan.ranges.length ? " Stopped at the first failure: Undo that range in Premiere (it may be half split), then run the dry run again." : ""} Undo with Edit > Undo (many steps per cut).`,
+        text: `Filler cut applied: ${done}/${plan.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < plan.ranges.length ? " Stopped at the first failure; its error in results says what to do next." : ""} Undo with Edit > Undo (many steps per cut).`,
         data: { applied: true, planToken: plan.token, appliedCuts: done, results, totalSecondsRemoved: removedSeconds, plannedSeconds: total, notes },
       };
     },
@@ -489,7 +489,7 @@ export const transcriptEditTools = [
         { onProgress: (n, all) => console.error(`[ppmcp-server] transcript_edit: ${n}/${all} range(s) cut`) },
       );
       return {
-        text: `Transcript edit applied: ${done}/${rp.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < rp.ranges.length ? " Stopped at the first failure: Undo that range in Premiere (it may be half split), then run the dry run again." : ""} Undo with Edit > Undo.`,
+        text: `Transcript edit applied: ${done}/${rp.ranges.length} range(s) ripple-deleted, ~${removedSeconds}s removed.${done < rp.ranges.length ? " Stopped at the first failure; its error in results says what to do next." : ""} Undo with Edit > Undo.`,
         data: { applied: true, planToken: rp.token, appliedCuts: done, results, totalSecondsRemoved: removedSeconds, resultingTranscript: plan.resultingTranscript },
       };
     },

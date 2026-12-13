@@ -55,6 +55,10 @@ All notable changes to PPMCP are documented here. Format loosely follows
 
 ### Fixed
 
+- `clip_split` near the end of a long clip now takes a few transactions
+  instead of dozens. On Premiere 27.0 an edit can still fail with "The script
+  object is no longer valid" for a while; the cut stops there and its error
+  says whether the timeline needs an Undo.
 - Clip indexes now follow timeline order. After a copy or move (for example a
   `transcript_edit` reorder) Premiere returns a track's clips in storage
   order, so `clip_list` and every tool that addresses "the next clip"

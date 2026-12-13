@@ -64,6 +64,7 @@ export async function applyCutPlan(
     const a = BigInt(c.startTicks);
     const b = BigInt(c.endTicks);
     const ref = { sequenceId, trackType: c.trackType, trackIndex: c.trackIndex };
+    let isolated = false;
     try {
       let items = await list(c);
       let host = items.find((i) => BigInt(i.startTicks ?? "-1") <= a && BigInt(i.endTicks ?? "-1") >= b);
@@ -81,6 +82,7 @@ export async function applyCutPlan(
       }
       const piece = items.find((i) => BigInt(i.startTicks ?? "-1") === a && BigInt(i.endTicks ?? "-1") === b);
       if (!piece) throw new Error("could not isolate the range after splitting");
+      isolated = true;
       await pace();
       // With nothing later on the track there is no gap to close, and rippling
       // would still drag clips on other tracks back (an overlay over a removed
@@ -95,7 +97,13 @@ export async function applyCutPlan(
         startSeconds: sec(a),
         endSeconds: sec(b),
         ...(c.reason ? { reason: c.reason } : {}),
-        error: `${e instanceof Error ? e.message : String(e)} This range may be left half done (audio and video out of step): check it and use Edit > Undo before planning again.`,
+        // Which advice applies depends on the step: undoing after a failed
+        // delete would take back half of a finished split.
+        error: `${e instanceof Error ? e.message : String(e)} ${
+          isolated
+            ? "This range was split but not removed; audio and video still line up. Run the dry run again for the rest."
+            : "This range may be half split (audio and video out of step): use Edit > Undo until they line up, then run the dry run again."
+        }`,
       });
       break; // later-in-time ranges are already done; earlier ones are still valid for a re-plan
     }
