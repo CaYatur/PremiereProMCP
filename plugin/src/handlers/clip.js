@@ -359,7 +359,8 @@ function timeFromTicks(atTicks) {
 }
 
 module.exports = {
-  // Several timeline edits in ONE transaction: they all happen or none does.
+  // Several timeline edits in ONE transaction (one undo step). Don't assume it
+  // is atomic: the server checks the timeline after every call.
   // Items are addressed by track and start time. Every action is built before
   // the first is added, so a constructor that throws (Premiere 27.0: "The
   // script object is no longer valid") leaves the compound action empty.

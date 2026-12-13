@@ -6,8 +6,8 @@
  * linked audio). Premiere 27.0 can reject an edit for seconds to minutes
  * ("The script object is no longer valid"), has no undo API, and can't edit a
  * copy in the transaction that makes it, so a range is a short series of
- * transactions (timeline.batch: all of a transaction happens or none), each
- * covering every track, where only the removal changes what plays:
+ * transactions (timeline.batch), each covering every track, where only the
+ * removal changes what plays:
  *
  *   1. copy the clip past the end of the sequence (a backup and the pieces)
  *   2. trim the pieces
@@ -17,8 +17,10 @@
  *
  * Every step is judged by reading the timeline, not by whether the call
  * reported an error, so it can be repeated on fresh objects until Premiere
- * takes it. A range that runs out of time before step 4 is put back with one
- * overwrite from the backup. Stops at the first range that fails: ranges
+ * takes it. A transaction is not trusted to be atomic: each step asks only for
+ * the edits still missing, and the delete and the put-back refuse a timeline
+ * where the tracks disagree. A range that runs out of time before step 4 is
+ * put back with one overwrite from the backup. Stops at the first range that fails: ranges
  * later in time are applied, the failed one and earlier ones are unchanged.
  */
 import type { RelayClient } from "./relayClient.js";
@@ -80,7 +82,7 @@ const envSeconds = (name: string, fallback: number) => {
 };
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 10000];
 /** Errors after which the same edit may work later. */
-const TRANSIENT = /no longer valid|executeTransaction|TIMEOUT|No response|No (video|audio) item starts at/i;
+const TRANSIENT = /no longer valid|TIMEOUT|No response|No (video|audio) item starts at/i;
 
 type Ctx = { relay: RelayClient };
 interface Track {
@@ -137,14 +139,17 @@ interface RangeContext {
   retries: number;
 }
 
-/** Repeat one transaction until the timeline shows it, or `deadline`. */
-async function step(r: RangeContext, tracks: Track[], what: string, done: (now: Item[]) => boolean, ops: () => Op[], deadline: number): Promise<void> {
+/** Repeat one transaction until the timeline shows it, or `deadline`. `ops`
+ * gets the timeline as it is and returns only what is still missing. */
+async function step(r: RangeContext, tracks: Track[], what: string, done: (now: Item[]) => boolean, ops: (now: Item[]) => Op[], deadline: number): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     let failure: unknown;
     try {
-      if (done(await readTimeline(r.ctx, r.sequenceId, tracks))) return;
+      const current = await readTimeline(r.ctx, r.sequenceId, tracks);
+      if (done(current)) return;
+      const edits = ops(current);
       await r.pace();
-      await r.ctx.relay.call("timeline.batch", { sequenceId: r.sequenceId, ops: ops() }, 60000);
+      await r.ctx.relay.call("timeline.batch", { sequenceId: r.sequenceId, ops: edits }, 60000);
     } catch (e) {
       failure = e;
     }
@@ -157,9 +162,23 @@ async function step(r: RangeContext, tracks: Track[], what: string, done: (now: 
     }
     if (now && done(now)) return;
     const message = failure instanceof Error ? failure.message : failure ? String(failure) : "the timeline is not as expected";
-    if (!failure || !TRANSIENT.test(message) || r.clock.now() >= deadline) throw new Error(`${what}: ${message}`);
+    // An unreadable timeline says nothing about the edit: look again.
+    const again = !now || (!!failure && TRANSIENT.test(message));
+    if (!again || r.clock.now() >= deadline) throw new Error(`${what}: ${message}`);
     r.retries++;
     await r.clock.sleep(BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!);
+  }
+}
+
+/** The clip's tracks as they are now, waiting for Premiere if need be. */
+async function readPatiently(r: RangeContext, tracks: Track[], deadline: number): Promise<Item[] | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readTimeline(r.ctx, r.sequenceId, tracks);
+    } catch {
+      if (r.clock.now() >= deadline) return undefined;
+      await r.clock.sleep(BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!);
+    }
   }
 }
 
@@ -193,8 +212,16 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
   // would still drag clips on other tracks back (an overlay over a removed
   // tail jumped to 0s), so the range is lifted instead.
   const ripple = b < he || before.some((c) => sameTrack(c, host) && c.start >= he);
-  const removal = (): Op[] => [{ op: "remove", ripple, items: tracks.map((k) => ref(k, a)) }];
   const target: Span = [a, b, hin + (a - hs)];
+  // A lift moves nothing, so it can be finished on the tracks still holding the
+  // range. A second ripple on one track would move the others again.
+  const removal = (now: Item[]): Op[] => {
+    const cut = tracks.filter((k) => !has(now, k, target));
+    if (cut.length && ripple) {
+      throw new Error(`only some tracks were cut at ${sec(a)}s (${cut.map((k) => `${k.trackType} ${k.trackIndex + 1}`).join(", ")}); nothing more was changed there`);
+    }
+    return [{ op: "remove", ripple, items: tracks.filter((k) => !cut.includes(k)).map((k) => ref(k, a)) }];
+  };
   const removed = (now: Item[]) => tracks.every((k) => !has(now, k, target));
   const deadline = r.clock.now() + limits.maxWaitMs;
 
@@ -227,19 +254,16 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
   // they (and the clips before them) are `b - a` earlier; until then the lower
   // limit must not be used, or a clip near the old end would count as a copy.
   let shift = 0n;
-  let leftovers: Item[] = [];
   const isCopy = (c: Item) => c.pid === host.pid && tracks.some((k) => sameTrack(c, k)) && c.start >= base - shift;
-  const cleanUp = async () => {
-    leftovers = (await readTimeline(r.ctx, r.sequenceId, tracks)).filter(isCopy);
-    await step(
+  const cleanUp = () =>
+    step(
       r,
       tracks,
       "remove the copies",
       (now) => !now.some(isCopy),
-      () => [{ op: "remove", ripple: false, items: leftovers.map((c) => ref(c, c.start)) }],
+      (now) => [{ op: "remove", ripple: false, items: now.filter(isCopy).map((c) => ref(c, c.start)) }],
       r.clock.now() + limits.maxRestoreMs,
     );
-  };
   let split = false;
 
   try {
@@ -248,7 +272,7 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
       tracks,
       "copy the clip",
       (now) => allHave(now, tracks, copies),
-      () => slots.flatMap((s) => tracks.map((k): Op => ({ op: "clone", item: ref(k, hs), toTicks: String(s) }))),
+      (now) => tracks.flatMap((k) => copies.filter((c) => !has(now, k, c)).map((c): Op => ({ op: "clone", item: ref(k, hs), toTicks: String(c[0]) }))),
       deadline,
     );
     await step(
@@ -256,13 +280,15 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
       tracks,
       "trim the copies",
       (now) => allHave(now, tracks, trimmed),
-      () =>
+      (now) =>
         tracks.flatMap((k) => {
           const ops: Op[] = [];
-          if (yTrim) ops.push({ op: "setStart", item: ref(k, yAt!), ticks: String(yTrim[0]) });
-          if (zTrim) {
-            ops.push({ op: "setStart", item: ref(k, zAt!), ticks: String(zTrim[0]) });
-            ops.push({ op: "setEnd", item: ref(k, zAt!), ticks: String(zTrim[1]) });
+          for (const [at, want] of [[yAt, yTrim], [zAt, zTrim]] as const) {
+            if (at === undefined || !want) continue;
+            const copy = now.find((c) => sameTrack(c, k) && c.pid === host.pid && c.start >= at && c.start < at + len);
+            if (!copy) throw new Error(`the working copy at ${sec(at)}s is gone`);
+            if (copy.start !== want[0]) ops.push({ op: "setStart", item: ref(k, copy.start), ticks: String(want[0]) });
+            if (copy.end !== want[1]) ops.push({ op: "setEnd", item: ref(k, copy.start), ticks: String(want[1]) });
           }
           return ops;
         }),
@@ -273,11 +299,11 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
       tracks,
       "split",
       (now) => allHave(now, tracks, pieces),
-      () =>
+      (now) =>
         tracks.flatMap((k) => {
           const ops: Op[] = [];
-          if (zTrim) ops.push({ op: "clone", item: ref(k, zTrim[0]), toTicks: String(a) });
-          if (yTrim) ops.push({ op: "clone", item: ref(k, yTrim[0]), toTicks: String(b) });
+          if (zTrim && !has(now, k, target)) ops.push({ op: "clone", item: ref(k, zTrim[0]), toTicks: String(a) });
+          if (yTrim && !has(now, k, [b, he, hin + (b - hs)])) ops.push({ op: "clone", item: ref(k, yTrim[0]), toTicks: String(b) });
           return ops;
         }),
       deadline,
@@ -285,8 +311,14 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
     split = true;
     await step(r, tracks, "delete", removed, removal, deadline);
   } catch (e) {
-    // The delete can have gone through even though reading it back failed.
-    const gone = split && removed(await readTimeline(r.ctx, r.sequenceId, tracks).catch(() => before));
+    let gone = false;
+    if (split) {
+      // The delete can have gone through even though reading it back failed.
+      // Only the timeline can tell, so no further edit until it can be read.
+      const now = await readPatiently(r, tracks, r.clock.now() + limits.maxRestoreMs);
+      if (!now) throw new Error(`${e instanceof Error ? e.message : String(e)}. The timeline could not be read, so nothing more was changed: check ${sec(hs)}-${sec(he)}s and what is after ${sec(maxEnd)}s.`);
+      gone = removed(now);
+    }
     if (!gone) await putBack(e);
   }
 
@@ -301,18 +333,22 @@ async function cutRange(r: RangeContext, range: ApplyRange, frame: bigint, limit
   async function putBack(e: unknown): Promise<never> {
     const why = (e instanceof Error ? e.message : String(e)).replace(/\.+$/, "");
     try {
-      const whole: Span = [hs, he, hin!];
-      const now = await readTimeline(r.ctx, r.sequenceId, tracks);
-      if (!allHave(now, tracks, [whole])) {
-        await step(
-          r,
-          tracks,
-          "put the clip back",
-          (state) => allHave(state, tracks, [whole]),
-          () => tracks.map((k): Op => ({ op: "clone", item: ref(k, backup), toTicks: String(hs) })),
-          r.clock.now() + limits.maxRestoreMs,
-        );
-      }
+      const whole: Span = [hs, he, hin];
+      await step(
+        r,
+        tracks,
+        "put the clip back",
+        (now) => allHave(now, tracks, [whole]),
+        (now) =>
+          tracks
+            .filter((k) => !has(now, k, whole))
+            .map((k): Op => {
+              // A copy that moved means this track has already rippled.
+              if (!has(now, k, copies[0]!)) throw new Error(`the backup on ${k.trackType} ${k.trackIndex + 1} is not where it was made`);
+              return { op: "clone", item: ref(k, backup), toTicks: String(hs) };
+            }),
+        r.clock.now() + limits.maxRestoreMs,
+      );
       await cleanUp();
     } catch (again) {
       throw new Error(

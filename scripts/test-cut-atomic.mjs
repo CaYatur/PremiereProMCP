@@ -25,12 +25,18 @@ const clip = (trackType, trackIndex, s, e, inP = 0, pid = "talk") => ({ trackTyp
 const fixture = () => [clip("video", 0, 0, 40), clip("audio", 0, 0, 40), clip("video", 1, 20, 30, 0, "broll"), clip("audio", 2, 0, 40, 0, "music")];
 
 /** fault(n) for the n-th batch call: "stale" (nothing happens), "late"
- * (it happens, then times out), "hard", or nothing. */
-function makeRelay(fault = () => undefined, items = fixture()) {
-  const state = { items, batches: 0 };
+ * (it happens, then times out), "partial" (part of it happens, then it is
+ * rejected), "hard", or nothing. `unreadable(n)` makes that many reads fail
+ * right after the n-th batch. */
+function makeRelay(fault = () => undefined, items = fixture(), unreadable = () => 0) {
+  const state = { items, batches: 0, blind: 0 };
   state.relay = {
     async call(method, p) {
       if (method === "track.list") return [["video", 0], ["video", 1], ["audio", 0], ["audio", 2]].map(([trackType, trackIndex]) => ({ trackType, trackIndex }));
+      if (method === "clip.list" && state.blind > 0) {
+        state.blind--;
+        throw new Error("[PREMIERE_API_ERROR] clip.list: The script object is no longer valid.");
+      }
       if (method === "clip.list")
         return state.items
           .filter((i) => i.trackType === p.trackType && i.trackIndex === p.trackIndex)
@@ -39,8 +45,16 @@ function makeRelay(fault = () => undefined, items = fixture()) {
       if (method === "sequence.getSettings") return { timebaseTicksPerFrame: String(FRAME) };
       assert.equal(method, "timeline.batch");
       const kind = fault(++state.batches, p.ops);
+      state.blind = unreadable(state.batches, p.ops);
       if (kind === "stale") throw new Error(STALE);
-      if (kind === "hard") throw new Error("[INVALID_PARAMS] no");
+      // Worded as the panel words a failed transaction.
+      if (kind === "hard") throw new Error("[PREMIERE_API_ERROR] timeline.batch: executeTransaction(PPMCP timeline_batch): Invalid parameter");
+      if (kind === "partial") {
+        const [first] = p.ops;
+        const part = p.ops.length > 1 ? p.ops.slice(0, Math.ceil(p.ops.length / 2)) : [first.op === "remove" ? { ...first, items: first.items.slice(0, 1) } : first];
+        state.items = applyBatch(state.items, part, KEYS);
+        throw new Error(STALE);
+      }
       state.items = applyBatch(state.items, p.ops, KEYS);
       if (kind === "late") throw new Error('[TIMEOUT] No response for method "timeline.batch"');
       return { applied: p.ops.length };
@@ -157,17 +171,65 @@ await test("when Premiere never takes another edit, the message says what to do"
   assert.deepEqual(playing(tl.items).video0, playing(tl.items).audio0);
 });
 
+const isRipple = (ops) => ops.some((o) => o.op === "remove" && o.ripple);
+
+await test("a failed delete with an unreadable timeline is not taken for done", async () => {
+  // 36-39 leaves a tail that a wrong "done" would remove as a working copy.
+  for (const range of [[36, 39], [12, 13]]) {
+    let once = false;
+    const tl = makeRelay(
+      (i, ops) => (isRipple(ops) ? "hard" : undefined),
+      fixture(),
+      (i, ops) => (isRipple(ops) && !once ? ((once = true), 6) : 0),
+    );
+    const r = await run(tl, [range]);
+    assert.equal(r.done, 0, JSON.stringify(r.results));
+    assert.deepEqual(playing(tl.items), clean[0]);
+  }
+});
+
+await test("a timeline that stays unreadable is left alone and reported", async () => {
+  let after;
+  const tl = makeRelay((i, ops) => (isRipple(ops) ? ((after ??= i), "hard") : undefined), fixture(), (i, ops) => (isRipple(ops) ? 1e9 : 0));
+  const r = await run(tl, [[36, 39]]);
+  assert.equal(r.done, 0);
+  assert.match(r.results[0].error, /could not be read, so nothing more was changed/);
+  assert.equal(tl.batches, after);
+});
+
+await test("a transaction that half applies: finished, put back, or stopped with a message", async () => {
+  for (let n = 1; n <= cleanBatches; n++) {
+    let ripple = false;
+    let at;
+    const tl = makeRelay((i, ops) => (i === n ? ((ripple = isRipple(ops)), (at = i), "partial") : undefined));
+    const r = await run(tl, RANGES);
+    if (ripple) {
+      // One track rippled and the other not: no second delete, no overwrite.
+      assert.match(r.results.at(-1).error, /Edit > Undo/, `at ${n}`);
+      assert.equal(tl.batches, at, `no edit after a half delete at ${n}`);
+    } else {
+      assert.deepEqual(playing(tl.items), clean[r.done], `at ${n}: ${JSON.stringify(r.results.at(-1))}`);
+      assert.equal(r.done, RANGES.length, `at ${n}: ${JSON.stringify(r.results.at(-1))}`);
+    }
+  }
+});
+
 await test("random failures: every run ends as whole ranges, audio with video", async () => {
   for (let seed = 1; seed <= 300; seed++) {
     let x = seed;
     const rand = () => (x = (x * 48271) % 2147483647) / 2147483647;
     let burst = 0;
-    const tl = makeRelay(() => {
-      if (burst > 0) return burst--, "stale";
-      const v = rand();
-      if (v < 0.03) burst = Math.floor(rand() * 12);
-      return v < 0.12 ? "stale" : v < 0.15 ? "late" : undefined;
-    });
+    const tl = makeRelay(
+      (i, ops) => {
+        if (burst > 0) return burst--, "stale";
+        const v = rand();
+        if (v < 0.03) burst = Math.floor(rand() * 12);
+        if (v >= 0.15 && v < 0.2 && !isRipple(ops)) return "partial";
+        return v < 0.12 ? "stale" : v < 0.15 ? "late" : undefined;
+      },
+      fixture(),
+      () => (rand() < 0.05 ? 1 + Math.floor(rand() * 5) : 0),
+    );
     const r = await run(tl, RANGES);
     assert.deepEqual(playing(tl.items), clean[r.done], `seed ${seed}: ${JSON.stringify(r.results.at(-1))}`);
   }

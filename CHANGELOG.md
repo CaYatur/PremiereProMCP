@@ -59,7 +59,8 @@ All notable changes to PPMCP are documented here. Format loosely follows
   and audio together. On Premiere 27.0 an edit can be rejected for a while
   ("The script object is no longer valid"): each step is checked on the
   timeline and tried again, and a range that still can't be cut after 5
-  minutes is put back as it was before the run stops. Each range takes a few
+  minutes is put back as it was before the run stops (if Premiere won't allow
+  that either, the message says what to check). Each range takes a few
   transactions (about 5 undo steps). Needs the updated panel.
 - `clip_split` near the end of a long clip now takes a few transactions
   instead of dozens.
