@@ -6,6 +6,8 @@ All notable changes to PPMCP are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [1.3.2] — 2026-12-13
+
 ### Added
 
 - **Filler, stutter and retake cutting (#12).** `workflow_cut_fillers`
@@ -475,6 +477,7 @@ pass, export, and screenshots. Atomic multi-step edits via
 `Project.executeTransaction()`, rate limiting, and file checkpoints.
 Pure-PowerShell Windows Setup with bundled portable Node.
 
+[1.3.2]: https://github.com/CaYatur/PremiereProMCP/releases/tag/v1.3.2
 [1.3.1]: https://github.com/CaYatur/PremiereProMCP/releases/tag/v1.3.1
 [1.3.0]: https://github.com/CaYatur/PremiereProMCP/releases/tag/v1.3.0
 [1.2.0]: https://github.com/CaYatur/PremiereProMCP/releases/tag/v1.2.0
