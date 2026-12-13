@@ -18,6 +18,8 @@ export interface TranscriptWord {
   endTicks: string;
   confidence?: number;
   segmentIndex: number;
+  /** Premiere's per-word tags, kept verbatim (e.g. a filler marker on builds that set one). */
+  tags?: string[];
 }
 
 export interface TranscriptSegment {
@@ -40,6 +42,7 @@ interface RawWord {
   duration?: number;
   confidence?: number;
   type?: string;
+  tags?: unknown;
 }
 interface RawSegment {
   start?: number;
@@ -65,6 +68,7 @@ export function parsePremiereTranscript(input: string | object): ParsedTranscrip
         endTicks: toTicks((w.start as number) + (w.duration ?? 0)),
         confidence: w.confidence,
         segmentIndex: si,
+        ...(Array.isArray(w.tags) && w.tags.length ? { tags: w.tags.map((x) => String(x)) } : {}),
       }));
     const firstW = words[0];
     const lastW = words[words.length - 1];
@@ -95,6 +99,8 @@ export interface PlacedText {
   /** Which placed instance of the media (0-based, in timeline order). */
   instance: number;
   segmentIndex?: number;
+  speaker?: string;
+  tags?: string[];
 }
 
 /**
@@ -123,8 +129,10 @@ export function mapTranscriptToSequence(
   }
   const units =
     level === "words"
-      ? transcript.segments.flatMap((s) => s.words.map((w) => ({ text: w.text, startTicks: w.startTicks, endTicks: w.endTicks, segmentIndex: w.segmentIndex })))
-      : transcript.segments.map((s, i) => ({ text: s.text, startTicks: s.startTicks, endTicks: s.endTicks, segmentIndex: i }));
+      ? transcript.segments.flatMap((s) =>
+          s.words.map((w) => ({ text: w.text, startTicks: w.startTicks, endTicks: w.endTicks, segmentIndex: w.segmentIndex, speaker: s.speaker, tags: w.tags })),
+        )
+      : transcript.segments.map((s, i) => ({ text: s.text, startTicks: s.startTicks, endTicks: s.endTicks, segmentIndex: i, speaker: s.speaker, tags: undefined as string[] | undefined }));
   const items: PlacedText[] = [];
   instances.forEach((clip, instance) => {
     for (const u of units) {
@@ -143,6 +151,8 @@ export function mapTranscriptToSequence(
         clipIndex: m.clipIndex,
         instance,
         segmentIndex: u.segmentIndex,
+        ...(u.speaker !== undefined ? { speaker: u.speaker } : {}),
+        ...(u.tags ? { tags: u.tags } : {}),
       });
     }
   });

@@ -33,7 +33,7 @@ const source = {
 
 type Ctx = { relay: RelayClient };
 
-async function loadTranscript(
+export async function loadTranscript(
   ctx: Ctx,
   p: { sequenceId?: string; mediaPath?: string; projectItemId?: string; transcribe?: boolean; language?: string },
 ): Promise<{ transcript: ParsedTranscript; mediaPath?: string; projectItemId: string; clips: PlacedClip[]; transcribed: boolean }> {

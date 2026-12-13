@@ -5,7 +5,8 @@ import { detectSilenceInFile, findFfmpeg, secondsToTicks, transcribeMedia } from
 import { placeText } from "../textEngine.js";
 import type { RelayClient } from "../relayClient.js";
 import { mapSourceRegionsToSequence, type MappedRegion, type PlacedClip } from "../silenceMapping.js";
-import { planSilenceCuts, type CutRange } from "../silenceCut.js";
+import { planSilenceCuts } from "../silenceCut.js";
+import { applyCutPlan } from "../cutApply.js";
 
 const TICKS_PER_SECOND_N = 254016000000;
 const ticksToSeconds = (t: bigint) => Number(t) / TICKS_PER_SECOND_N;
@@ -1196,40 +1197,9 @@ export const workflowTools = [
         };
       }
 
-      type Listed = { clipIndex: number; startTicks?: string; endTicks?: string };
-      const list = async (c: CutRange) =>
-        ((await ctx.relay.call("clip.list", { sequenceId: p.sequenceId, trackType: c.trackType, trackIndex: c.trackIndex })) as Listed[]) ?? [];
-      const results: Array<Record<string, unknown>> = [];
-      for (const c of plan.cuts) {
-        const a = BigInt(c.startTicks);
-        const b = BigInt(c.endTicks);
-        const ref = { sequenceId: p.sequenceId, trackType: c.trackType, trackIndex: c.trackIndex };
-        try {
-          let items = await list(c);
-          let host = items.find((i) => BigInt(i.startTicks ?? "-1") <= a && BigInt(i.endTicks ?? "-1") >= b);
-          if (!host) throw new Error("no clip covers this range any more");
-          if (b < BigInt(host.endTicks as string)) {
-            await ctx.relay.call("clip.split", { ...ref, clipIndex: host.clipIndex, atTicks: String(b) });
-            items = await list(c);
-          }
-          host = items.find((i) => BigInt(i.startTicks ?? "-1") <= a && BigInt(i.endTicks ?? "-1") >= b);
-          if (host && a > BigInt(host.startTicks as string)) {
-            await ctx.relay.call("clip.split", { ...ref, clipIndex: host.clipIndex, atTicks: String(a) });
-            items = await list(c);
-          }
-          const piece = items.find((i) => BigInt(i.startTicks ?? "-1") === a && BigInt(i.endTicks ?? "-1") === b);
-          if (!piece) throw new Error("could not isolate the range after splitting");
-          await ctx.relay.call("clip.rippleDelete", { ...ref, clipIndex: piece.clipIndex });
-          results.push({ ok: true, startSeconds: round3(ticksToSeconds(a)), endSeconds: round3(ticksToSeconds(b)) });
-        } catch (e) {
-          results.push({ ok: false, startSeconds: round3(ticksToSeconds(a)), endSeconds: round3(ticksToSeconds(b)), error: e instanceof Error ? e.message : String(e) });
-          break; // stop on first failure: later (earlier-in-time) ranges are still valid, the user can re-plan
-        }
-      }
-      const done = results.filter((r) => r.ok).length;
-      const removed = round3(
-        results.filter((r) => r.ok).reduce((t, r) => t + (Number(r.endSeconds) - Number(r.startSeconds)), 0),
-      );
+      const { results, done, removedSeconds: removed } = await applyCutPlan(ctx, p.sequenceId, plan.cuts, {
+        onProgress: (n, total) => console.error(`[ppmcp-server] workflow_cut_silence: ${n}/${total} range(s) cut`),
+      });
       return {
         text: `Silence cut applied: ${done}/${plan.cuts.length} range(s) ripple-deleted, ~${removed}s removed.${done < plan.cuts.length ? " Stopped at the first failure; run the dry run again for the rest." : ""} Undo with Edit > Undo (about 3 steps per cut).`,
         data: { applied: true, planToken: plan.token, results, totalSecondsRemoved: removed, plannedSeconds: totalSec },

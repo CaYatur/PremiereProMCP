@@ -706,6 +706,57 @@ module.exports = {
     }
   },
 
+  // Copy a clip (and, by default, its linked audio/video halves) to the
+  // same tracks, offsetTicks later or earlier. Overwrite clone only
+  // (isInsert=false): on Premiere 26.3.2 an insert clone collapses the next
+  // audio clip to zero length, so insert is never used. The destination must
+  // be empty on every track involved, so nothing is overwritten.
+  "clip.clone": async ({ sequenceId, trackType, trackIndex, clipIndex, offsetTicks, includeLinked = true }) => {
+    const project = await getActiveProject();
+    const sequence = await getSequence(project, sequenceId);
+    const { item } = await getClip(sequence, trackType, trackIndex, clipIndex);
+    try {
+      const editor = await getEditor(sequence);
+      if (typeof editor.createCloneTrackItemAction !== "function") {
+        throw new Error("createCloneTrackItemAction is unavailable on this Premiere build.");
+      }
+      const offset = BigInt(offsetTicks);
+      if (offset === 0n) throw invalidParams("offsetTicks must not be 0.");
+      const partners = includeLinked === false ? [] : await findLinkedPartners(sequence, item, trackType);
+      const targets = [{ item, trackType, trackIndex }, ...partners];
+      const plans = [];
+      for (const ref of targets) {
+        const t = await itemTimes(ref.item);
+        const ds = t.start + offset;
+        const de = t.end + offset;
+        if (ds < 0n) throw invalidParams(`The copy would start before the sequence start (${ds}).`);
+        for (const other of await getTrackItems(await getTrack(sequence, ref.trackType, ref.trackIndex))) {
+          const o = await itemTimes(other);
+          if (o.start < de && o.end > ds) {
+            const e = new Error(`${ref.trackType} track ${ref.trackIndex} is not empty between ${ds} and ${de}; nothing was copied.`);
+            e.code = "CONFLICT";
+            throw e;
+          }
+        }
+        plans.push({ ref, ds, de });
+      }
+      const clones = [];
+      for (const { ref, ds, de } of plans) {
+        await runTransaction(project, "PPMCP clip_clone", (c) => {
+          // Created inside lockedAccess (required since Premiere 26.3).
+          c.addAction(editor.createCloneTrackItemAction(ref.item, tickTime(String(offset)), 0, 0, ref.trackType === "video", false));
+        });
+        const clone = await findItemStartingAt(sequence, ref.trackType, ref.trackIndex, ds, ref.item);
+        if (!clone) throw new Error(`Copied the ${ref.trackType} item but could not find the copy at ${ds}.`);
+        const ct = await itemTimes(clone);
+        clones.push({ trackType: ref.trackType, trackIndex: ref.trackIndex, startTicks: String(ct.start), endTicks: String(ct.end), expectedEndTicks: String(de) });
+      }
+      return { cloned: clones.length, clones, via: "createCloneTrackItemAction overwrite" };
+    } catch (err) {
+      throw apiError("clip.clone", err);
+    }
+  },
+
   "clip.lift": async ({ sequenceId, trackType, trackIndex, clipIndex }) => {
     const project = await getActiveProject();
     const sequence = await getSequence(project, sequenceId);
