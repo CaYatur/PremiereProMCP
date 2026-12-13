@@ -70,6 +70,11 @@ jobs:
       - name: Filler cut and text-based edit tests
         run: node scripts/test-transcript-edit.mjs
 
+      # Each cut range is all or nothing, with Premiere's rejected edits,
+      # timeouts and hard failures injected into a simulated timeline.
+      - name: All-or-nothing cut tests
+        run: node scripts/test-cut-atomic.mjs
+
       # Speech-aware music ducking: region merge, ramps, clip edges, existing
       # keyframes (skip/replace) and the marker mode.
       - name: Music ducking tests
