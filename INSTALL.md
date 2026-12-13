@@ -229,16 +229,16 @@ problem is in your client's config:
 
 #### Optional: choose how many tools the model sees
 
-PPMCP ships 283 tools. Registering all of them costs thousands of tokens per
+PPMCP ships 291 tools. Registering all of them costs thousands of tokens per
 session and makes tool selection worse, so the server **starts** on a profile.
-All 283 are loaded either way — the profile only decides how many are
+All 291 are loaded either way — the profile only decides how many are
 registered up front.
 
 | `PPMCP_PROFILE` | Registered at start | Use when |
 |-----------------|--------------------|----------|
 | `core` | 19 | Small/cheap models. `edit_bootstrap` → `edit_auto` → `edit_verify` only. |
 | `standard` *(default)* | 112 | Everything with a recorded live pass, plus the atomics a real cut uses. |
-| `full` | 283 | You want the entire catalog resident from the first turn, as in 1.0.x. |
+| `full` | 291 | You want the entire catalog resident from the first turn, as in 1.0.x. |
 
 **You do not have to get this right.** The model can raise its own surface
 mid-session with `tool_profile({ profile: "full" })` (or `{ category: "color" }`

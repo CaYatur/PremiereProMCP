@@ -6,6 +6,60 @@ All notable changes to PPMCP are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+
+- **Filler, stutter and retake cutting (#12).** `workflow_cut_fillers`
+  finds hesitation sounds (um, uh, ıı, eee...), stutters ("the the",
+  "th- the") and, on request, retakes (the last take is kept) in Premiere's
+  word-level transcript. The dry run returns every range with its reason and
+  a `planToken` (`addMarkers` marks them for review); `confirm: true` with
+  the token ripple-deletes them from the end backward, clip and linked
+  audio/video together. Words match whole, so "uhm" never matches inside
+  "human". `includeSilence` also cuts pauses (ffmpeg).
+- **Text-based editing (#13).** `transcript_edit` edits a clip instance
+  through its transcript: `remove`, `keep_only` and `reorder` (move a block
+  in front of another segment), addressed by segment index, phrase (+
+  occurrence) or a from/to range. The dry run returns the resulting text and
+  a `planToken`. Reorder copies the block with an overwrite edit, never an
+  insert, and checks the layout after every step; other tracks don't move.
+- **Speech-aware music ducking (#14).** `workflow_duck_music_under_speech`
+  lowers a music track wherever speech is heard (from the transcript, or
+  from ffmpeg silence gaps) with smooth ramps, joins close regions so the
+  music doesn't pump, and brings each clip back to its own level. Existing
+  volume keyframes are left alone (`mode: "skip"`) or replaced.
+- **Beat grid and beat-synced editing (#15).** `analyze_beat_grid`
+  estimates BPM, beats and downbeats with a confidence value and can mark
+  beats or bars. `workflow_snap_cuts_to_beats` moves cuts onto the nearest
+  beat with roll edits, so the sequence keeps its length.
+  `workflow_beat_montage` lays clips on the beat (`beatsPerClip` as a number
+  or a pattern such as `[4,2,2]`). Low tempo confidence (tempo changes, free
+  time) is refused unless `bpm` and `offsetSeconds` are given.
+- **Vertical and square reframing (#16).** `workflow_reframe_sequence`
+  clones a sequence, sets the clone to 9:16, 1:1, 4:5 or an exact size, and
+  sets Motion Scale and Position on each video clip so it fills the frame
+  around a chosen focus point; several focus points on one clip become
+  Position keyframes. The source sequence is never changed. Clips with
+  keyframed motion, rotation, a moved anchor point or no media file (titles,
+  graphics, nested sequences) are left as they are and listed.
+  `workflow_reframe_preview` shows a clip's frame with the crop drawn on it.
+  If a Premiere build can't resize the clone, the error names the clone so
+  its frame size can be set by hand and the tool run again with
+  `targetSequenceId`.
+- Plugin: `clip.clone`, `audio.getVolumeKeyframes`,
+  `audio.removeVolumeKeyframes`, `sequence.cloneReframe`,
+  `effect.getMotion`; `clip.overwrite` takes `strictAudioTrack`.
+
+### Changed
+
+- `workflow_duck_audio_under_markers` uses the same ramp planner as the new
+  speech ducking.
+- `analyze_detect_onsets` and the `edit_run` silence and onset detection
+  steps add up to 500 markers by default (`maxMarkers`, up to 2000) instead
+  of stopping at 40.
+- Docs: tool counts are 291 (full) / 112 (standard). The eight new tools are
+  in the `full` profile and reachable from any profile through
+  `tool_search` / `tool_invoke`; they move to `standard` once live-verified.
+
 ## [1.3.1] — 2026-10-15
 
 ### Security

@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/CaYatur/PremiereProMCP)](https://github.com/CaYatur/PremiereProMCP/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-blue)
-![Tools: 283, 112 registered by default](https://img.shields.io/badge/MCP%20tools-283%20(112%20default)-orange)
+![Tools: 291, 112 registered by default](https://img.shields.io/badge/MCP%20tools-291%20(112%20default)-orange)
 
 **Developer:** [CaYaDev](https://cayadev.com) · [cayadev.com](https://cayadev.com)
 
@@ -144,18 +144,18 @@ claude mcp add premiere-pro --scope user -- "C:\Users\You\AppData\Local\PPMCP\no
 
 ### The tool surface — a starting point, not a cap
 
-All 283 tools are loaded. A **profile** only decides how many are *registered* when the session starts, because putting 283 schemas in front of a model costs thousands of tokens and measurably worsens tool selection.
+All 291 tools are loaded. A **profile** only decides how many are *registered* when the session starts, because putting 291 schemas in front of a model costs thousands of tokens and measurably worsens tool selection.
 
 | `PPMCP_PROFILE` | Registered at start | Use when |
 |-----------------|--------------------|----------|
 | `core` | 19 | Small/cheap models; `edit_bootstrap` → `edit_auto` → `edit_verify` only |
 | `standard` *(default)* | 112 | Live-verified tools plus the atomics a real cut uses |
-| `full` | 283 | Entire catalog resident from the first turn, as in 1.0.x |
+| `full` | 291 | Entire catalog resident from the first turn, as in 1.0.x |
 
 **The model can widen this itself, mid-session.** If it decides it needs more, it calls `tool_profile` — no restart, no config edit, no asking you:
 
 ```
-tool_profile { profile: "full" }     // register all 283
+tool_profile { profile: "full" }     // register all 291
 tool_profile { category: "color" }   // register one area, additive
 tool_profile { enable: ["clip_reverse"] }
 ```
@@ -227,6 +227,9 @@ Agent workflow: [docs/AGENT_USAGE.md](./docs/AGENT_USAGE.md) · [skill/SKILL.md]
 - Import media, create sequences, set active sequence by **exact name**  
 - Place clips with overwrite; trim in/out  
 - Markers; sequence screenshots for visual QA  
+- Edit by transcript: cut fillers, stutters and retakes, remove or reorder sentences (`workflow_cut_fillers`, `transcript_edit`)  
+- Beat grid, snap cuts to the beat, beat montage (`analyze_beat_grid`, `workflow_snap_cuts_to_beats`, `workflow_beat_montage`)  
+- Vertical / square versions of a horizontal edit (`workflow_reframe_sequence`, `workflow_reframe_preview`)  
 
 ### Text and graphics
 
@@ -237,6 +240,7 @@ Agent workflow: [docs/AGENT_USAGE.md](./docs/AGENT_USAGE.md) · [skill/SKILL.md]
 
 - SFX and music beds; dB API (0 dB = unity)  
 - Scoped gain (does not mass-overwrite the user’s mix)  
+- Music ducked under speech with smooth ramps (`workflow_duck_music_under_speech`)  
 
 ### Color, polish, export
 
@@ -261,7 +265,7 @@ Rough cuts · cinematic SFX · music-rhythm cuts · ad-style motion cards · QA 
 
 ## Tool status: what's actually tested
 
-**283 MCP tools** across ~20 categories. Since 1.1.0 the server registers a **profile** (112 by default) rather than the whole catalog — the rest stay one call away via `tool_search` → `tool_schema` → `tool_invoke`, and `PPMCP_PROFILE=full` restores the old surface. The catalog spans project, sequence, track, clip, transitions, effects — including 52 one-shot dedicated effect/audio/transition shortcuts — color/Lumetri, audio, text/titles/shapes, markers/metadata, multicam, proxy/media, export, analysis, batch, selection/system, checkpoints, agent-orchestration/edit-pipeline, plus ~22 high-level workflow tools). Most of that surface maps to a real, documented method in Adobe's own `@adobe/premierepro` UXP API. Real end-to-end sessions have now exercised a much wider slice of it than the ~48s smoke sequence below; the issues surfaced so far are the ones flagged below (see "Still broken" and "Lower-confidence claims") — see [docs/FEATURES.md](./docs/FEATURES.md) for the full tool-by-tool verification tier (type-verified / live-verified / verified-composed / known-broken).
+**291 MCP tools** across ~20 categories. Since 1.1.0 the server registers a **profile** (112 by default) rather than the whole catalog — the rest stay one call away via `tool_search` → `tool_schema` → `tool_invoke`, and `PPMCP_PROFILE=full` restores the old surface. The catalog spans project, sequence, track, clip, transitions, effects — including 52 one-shot dedicated effect/audio/transition shortcuts — color/Lumetri, audio, text/titles/shapes, markers/metadata, multicam, proxy/media, export, analysis, batch, selection/system, checkpoints, agent-orchestration/edit-pipeline, plus ~22 high-level workflow tools). Most of that surface maps to a real, documented method in Adobe's own `@adobe/premierepro` UXP API. Real end-to-end sessions have now exercised a much wider slice of it than the ~48s smoke sequence below; the issues surfaced so far are the ones flagged below (see "Still broken" and "Lower-confidence claims") — see [docs/FEATURES.md](./docs/FEATURES.md) for the full tool-by-tool verification tier (type-verified / live-verified / verified-composed / known-broken).
 
 **What holds up well under real, end-to-end testing** (a real ~48s multi-track sequence built from scratch, video + 4 audio tracks, transitions, gain, keyframed fades, markers, title, screenshot, save): sequence/project creation, `clip_overwrite`, trim, roll/slip/slide, split, ripple delete, shape add + position + fill color, `text_write`'s PNG fallback path, listing effects/transitions, gain/dB control, and project save/screenshot. **`clip_append` is now confirmed working in a real session** — it appends clips in the correct order (it previously failed with `"Script action failed to execute"`; the shared-retry fix held up live). **`sequence_set_in_out` is confirmed working too** (re-tested 2026-07-11) — it set the in/out points via `"via": "sequence.createSetInPointAction + sequence.createSetOutPointAction"`, confirming the 1.0.1 root-cause fix (the factory is on the Sequence object, not `SequenceEditor`). Multi-step edits (roll/slip/slide and composite workflow tools) are committed through Premiere's `Project.executeTransaction()` — several primitive actions run as one atomic unit, so a failure partway through doesn't leave the timeline half-edited. That transaction design has been the most reliable part of the whole plugin.
 
@@ -280,6 +284,33 @@ Rough cuts · cinematic SFX · music-rhythm cuts · ad-style motion cards · QA 
 | `transcript_get` / `transcript_find_phrase` (new) | No way to read Premiere's transcript | Uses Premiere's UXP `Transcript` API (`transcribeClipProjectItem`, `exportToJSON`) and maps every segment/word to sequence time for each instance of the clip (in point, speed and trims respected). Live: TTS test clip transcribed by Premiere via the tool; "lazy dog" found at 6.14-6.98 s and, in a second copy trimmed to source 4.0 s and placed at 19 s, at 21.14-21.98 s; markers added |
 | `workflow_cut_silence` (new) | Silence could only be marked, not cut | Dry run returns the exact ranges, total seconds and a `planToken`; `confirm: true` + that token splits and ripple-deletes each range (linked A/V too), latest first. Refuses a wrong or stale token. Live: 11.84 s clip -> 3 cuts, 5.48 s removed, 6.36 s left in 3 gap-free pieces; every sentence still found by `transcript_find_phrase` afterwards |
 | `clip_split` | Splitting at a time that isn't on a frame boundary left a half-done split ("could not find the clone"), losing the left part | Cut time is snapped to the nearest sequence frame first. Live: split at 8.0003 s -> clean split at 8.0 s |
+
+**New in 1.3.2 — tested against a mocked Premiere in CI, not yet live-verified:**
+
+These eight tools are in the `full` profile (reach them from any profile with `tool_search` → `tool_invoke`). Every one that edits has a dry run first; the cutting tools also need the dry run's `planToken` and refuse if the timeline changed in between.
+
+| Tool | What it does |
+|------|--------------|
+| `workflow_cut_fillers` (#12) | Cuts hesitation sounds, stutters and (on request) retakes found in Premiere's word-level transcript; ripple-deletes clip + linked audio/video from the end backward |
+| `transcript_edit` (#13) | Paper edit on the transcript: `remove`, `keep_only`, `reorder` (move a block in front of another segment), by segment, phrase or range |
+| `workflow_duck_music_under_speech` (#14) | Lowers music wherever speech is heard (transcript or ffmpeg silence gaps), with ramps and merged regions; leaves existing volume keyframes alone unless `mode: "replace"` |
+| `analyze_beat_grid` (#15) | BPM, beats, downbeats and a confidence value from the music's onsets (ffmpeg); optional beat or bar markers |
+| `workflow_snap_cuts_to_beats` (#15) | Rolls each cut onto the nearest beat within a tolerance; the sequence keeps its length |
+| `workflow_beat_montage` (#15) | Lays a list of clips on the beat, `beatsPerClip` as a number or a pattern |
+| `workflow_reframe_sequence` (#16) | Clones the sequence at 9:16 / 1:1 / 4:5 and sets Scale + Position per clip around a focus point; Position keyframes for a moving subject; the source is never changed |
+| `workflow_reframe_preview` (#16) | One frame of a clip's media with the crop drawn on it, to choose focus points |
+
+Known limits of these tools:
+
+| Limit | Why / what to do |
+|-------|------------------|
+| Fillers often aren't in the transcript | Premiere's Speech to Text tends to leave "um"/"uh" out. `workflow_cut_fillers` cuts what the transcript has; `includeSilence: true` also cuts pauses (ffmpeg) |
+| Reorder is one move per call | Each move is split, copy, lift and move with a layout check after every step; run `transcript_edit` again for the next move |
+| Beat detection assumes a steady tempo and 4/4 | Tempo changes and free-time music give low confidence, and the snap/montage tools refuse unless you pass `bpm` and `offsetSeconds` |
+| No automatic subject tracking | Reframe keeps the picture centre, or a focus point you choose (`workflow_reframe_preview` helps); several focus points per clip become Position keyframes |
+| Cloned sequence resize needs a recent Premiere | Uses `Sequence.createCloneAction` and `createSetSettingsAction` (UXP, 25.6+). If the resize fails, the clone is kept and named in the error: set its frame size in Sequence Settings and run again with `targetSequenceId` |
+| Clips with Scale to Frame Size | Premiere then measures Scale from the fitted size, so the computed Scale is too large. Turn it off on those clips (Set to Frame Size is fine); the tool warns when it may apply |
+| Titles, graphics and nested sequences aren't reframed | They have no media file to measure; they are listed so you can check they sit inside the new frame |
 
 **Still broken — confirmed Adobe platform limitation, not a plugin bug:**
 

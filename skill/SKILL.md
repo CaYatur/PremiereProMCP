@@ -101,6 +101,21 @@ Phases: **structure → premium polish → verify** (see PROMPTS.md §B).
 | `qa_pass` | solid | verify only |
 | `chapters` | solid | markers at every V cut |
 
+## Transcript, beat and reframe workflows (1.3.2)
+
+These tools are in the `full` profile; from `standard` reach them with `tool_search` → `tool_invoke`. Always dry-run first and show the plan; the cutting tools need the dry run's `planToken`.
+
+| Goal | Calls, in order |
+|------|-----------------|
+| Remove fillers / stutters | `workflow_cut_fillers` (dry run, `addMarkers: true` to review) → same params + `confirm: true` + `planToken` |
+| Paper edit | `transcript_get` (level `segments`) → `transcript_edit` (dry run, read `resultingTranscript`) → `confirm: true` + `planToken`; one `reorder` per call |
+| Music under a voice-over | `workflow_duck_music_under_speech { dryRun: true }` → run without `dryRun` |
+| Cut to the beat | `analyze_beat_grid` (check `confidence`) → `workflow_snap_cuts_to_beats { dryRun: true }` → run with `planToken` |
+| Beat montage | music already placed → `workflow_beat_montage { dryRun: true }` → run with `planToken` |
+| Vertical / square version | `workflow_reframe_preview` on the key shots (pick focus x/y) → `workflow_reframe_sequence { dryRun: true }` → run; the source sequence stays as it is |
+
+If `workflow_reframe_sequence` fails with `[UNSUPPORTED_SEQUENCE_CREATE]`, the error names the clone it made: ask the user to set its frame size in Sequence Settings, then run again with `targetSequenceId`.
+
 ## Custom `edit_run` ops
 
 Core: `bootstrap`, `import`, `sequence_from_media`, `set_active`, `summarize`, `text`, `sfx`, `marker`, `transition_all`, `fade_video`, `grade`, `grade_all`, `quality_pass`, `export`, `save`
@@ -217,7 +232,7 @@ Stored under `~/.ppmcp/checkpoints/`. Call **before** mass edits.
 
 ## Your tool list is a starting point — you can extend it yourself
 
-All 283 tools are loaded. The session *registers* a profile (default
+All 291 tools are loaded. The session *registers* a profile (default
 `standard` = 112) only to keep your tool list small. **A tool you cannot see
 is not missing, and you do not need the user's permission to get it.**
 
@@ -235,7 +250,7 @@ the job is complex and varied enough that you want everything visible:
 ```
 tool_profile { category: "color" }    // register one area, additive
 tool_profile { enable: ["clip_reverse", "media_relink"] }  // specific tools
-tool_profile { profile: "full" }      // register all 283 — take it if you want it
+tool_profile { profile: "full" }      // register all 291 — take it if you want it
 tool_profile { }                      // just report the current state
 ```
 
@@ -255,7 +270,7 @@ pinned earlier).
 from the rate limiter, so orienting yourself costs no waiting.
 
 Operator-side: `PPMCP_PROFILE=core` (19) / `standard` (112, default) /
-`full` (283) sets only where the session *starts*.
+`full` (291) sets only where the session *starts*.
 
 ## Token hygiene
 
